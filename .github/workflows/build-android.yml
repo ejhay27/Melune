@@ -1,0 +1,64 @@
+name: Build Melune APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'Melune-source.part*'
+      - '.github/workflows/build-android.yml'
+permissions:
+  contents: read
+concurrency:
+  group: melune-android
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check source upload
+        id: source
+        shell: bash
+        run: |
+          if [[ -f Melune-source.part1 && -f Melune-source.part2 ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            cat Melune-source.part1 Melune-source.part2 > "$RUNNER_TEMP/Melune.zip"
+            unzip -tq "$RUNNER_TEMP/Melune.zip"
+            unzip -q "$RUNNER_TEMP/Melune.zip" -d "$RUNNER_TEMP/melune"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Upload both source parts to begin the build."
+          fi
+      - uses: actions/setup-java@v4
+        if: steps.source.outputs.ready == 'true'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        if: steps.source.outputs.ready == 'true'
+        with:
+          packages: platform-tools build-tools;36.0.0 ndk;27.2.12479018 cmake;3.22.1
+      - name: Install matching Android SDK
+        if: steps.source.outputs.ready == 'true'
+        run: sdkmanager 'platforms;android-37.0' || sdkmanager 'platforms;android-37'
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.source.outputs.ready == 'true'
+      - name: Build universal debug APK
+        if: steps.source.outputs.ready == 'true'
+        env:
+          CI: 'false'
+        run: |
+          cd "$RUNNER_TEMP/melune/Melune-main"
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug -PuniversalOnly=true -PrequireTdlib=false --no-daemon --stacktrace
+          mkdir -p "$GITHUB_WORKSPACE/artifacts"
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/artifacts/Melune-1.0.0-debug.apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$GITHUB_WORKSPACE/artifacts/Melune-1.0.0-debug.apk"
+      - uses: actions/upload-artifact@v4
+        if: steps.source.outputs.ready == 'true'
+        with:
+          name: Melune-1.0.0-Android
+          path: artifacts/Melune-1.0.0-debug.apk
+          if-no-files-found: error
+          retention-days: 14
