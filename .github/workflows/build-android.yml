@@ -56,13 +56,39 @@ jobs:
           VERSION: ${{ steps.source.outputs.version }}
           CODE: ${{ steps.source.outputs.code }}
         run: |
+          set -euo pipefail
           signed=false
           if [[ -n "$KEYSTORE_BASE64" && -n "$OPENTUNE_KEYSTORE_PASSWORD" && -n "$OPENTUNE_KEY_ALIAS" && -n "$OPENTUNE_KEY_PASSWORD" ]]; then
             umask 077
-            export OPENTUNE_KEYSTORE="$RUNNER_TEMP/melune-release.jks"
-            trap 'rm -f "$OPENTUNE_KEYSTORE"' EXIT
-            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$OPENTUNE_KEYSTORE"
-            test -s "$OPENTUNE_KEYSTORE"
+            RAW_KEY="$RUNNER_TEMP/melune-input.keystore"
+            export OPENTUNE_KEYSTORE="$RUNNER_TEMP/melune-release.p12"
+            trap 'rm -f "$RAW_KEY" "$OPENTUNE_KEYSTORE"' EXIT
+            rm -f "$RAW_KEY" "$OPENTUNE_KEYSTORE"
+            if ! printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$RAW_KEY" || [[ ! -s "$RAW_KEY" ]]; then
+              echo "::error::KEYSTORE_BASE64 must contain the Base64 encoding of the original binary keystore file."
+              exit 1
+            fi
+            # Validate the private key before compiling and normalize both supported store formats.
+            TYPE=""
+            for candidate in PKCS12 JKS; do
+              rm -f "$OPENTUNE_KEYSTORE"
+              if keytool -importkeystore -srckeystore "$RAW_KEY" -srcstoretype "$candidate" -srcstorepass:env OPENTUNE_KEYSTORE_PASSWORD -srcalias "$OPENTUNE_KEY_ALIAS" -srckeypass:env OPENTUNE_KEY_PASSWORD -destkeystore "$OPENTUNE_KEYSTORE" -deststoretype PKCS12 -deststorepass:env OPENTUNE_KEYSTORE_PASSWORD -destkeypass:env OPENTUNE_KEYSTORE_PASSWORD -destalias "$OPENTUNE_KEY_ALIAS" -noprompt >/dev/null 2>&1; then
+                TYPE="$candidate"
+                break
+              fi
+            done
+            if [[ -z "$TYPE" ]]; then
+              echo "::error::Cannot open signing private key. Verify KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS and KEY_PASSWORD against your original keystore."
+              exit 1
+            fi
+            export EXPECTED_SIGNER="$(keytool -exportcert -keystore "$RAW_KEY" -storetype "$TYPE" -storepass:env OPENTUNE_KEYSTORE_PASSWORD -alias "$OPENTUNE_KEY_ALIAS" | sha256sum | cut -d ' ' -f 1)"
+            export OPENTUNE_KEY_PASSWORD="$OPENTUNE_KEYSTORE_PASSWORD"
+            NORMALIZED_SIGNER="$(keytool -exportcert -keystore "$OPENTUNE_KEYSTORE" -storetype PKCS12 -storepass:env OPENTUNE_KEYSTORE_PASSWORD -alias "$OPENTUNE_KEY_ALIAS" | sha256sum | cut -d ' ' -f 1)"
+            if [[ "$EXPECTED_SIGNER" != "$NORMALIZED_SIGNER" || "$EXPECTED_SIGNER" == "$(printf '' | sha256sum | cut -d ' ' -f 1)" ]]; then
+              echo "::error::Signing certificate validation failed."
+              exit 1
+            fi
+            echo "Permanent signing key validated."
             signed=true
           elif [[ "$PUBLISH" == "true" ]]; then
             echo "::error::Configure all four permanent signing secrets before publishing OTA."
@@ -79,6 +105,10 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk "$APK"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK" > "$RUNNER_TEMP/certs.txt"
           cat "$RUNNER_TEMP/certs.txt"
+          if [[ "$signed" == "true" ]]; then
+            ACTUAL_SIGNER="$(sed -nE 's/^Signer #1 certificate SHA-256 digest: ([0-9a-fA-F]{64})$/\1/p' "$RUNNER_TEMP/certs.txt" | tr '[:upper:]' '[:lower:]')"
+            [[ "$ACTUAL_SIGNER" == "$EXPECTED_SIGNER" ]] || { echo "::error::APK signer differs from the configured key."; exit 1; }
+          fi
           grep -q "^package: name='com.opentune' versionCode='$CODE' versionName='$VERSION'" <("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK")
           python3 - "$APK" "$VERSION" "$CODE" "$RUNNER_TEMP/certs.txt" <<'PY'
           import hashlib, json, pathlib, re, sys
