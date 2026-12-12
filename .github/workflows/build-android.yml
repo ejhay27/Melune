@@ -1,65 +1,123 @@
 name: Build Melune APK
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish signed OTA release (after testing)
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
       - 'Melune-source.part*'
 permissions:
-  contents: read
+  contents: write
 concurrency:
   group: melune-android
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: Check source upload
+      - name: Reassemble source and validate version
         id: source
         shell: bash
         run: |
-          if [[ -f Melune-source.part1 && -f Melune-source.part2 ]]; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-            cat Melune-source.part1 Melune-source.part2 > "$RUNNER_TEMP/Melune.zip"
-            echo '4a092f42f90f9607775984a32afffc3c184cf382bcac7c7ad8f1ecaab2f72d0f  '"$RUNNER_TEMP/Melune.zip" | sha256sum -c -
-            unzip -tq "$RUNNER_TEMP/Melune.zip"
-            unzip -q "$RUNNER_TEMP/Melune.zip" -d "$RUNNER_TEMP/melune"
-            grep -q 'versionName = "1.1.0"' "$RUNNER_TEMP/melune/Melune-main/app/build.gradle.kts" || { echo "::error::Upload both Melune 1.1.0 source parts first."; exit 1; }
-          else
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Upload both source parts to begin the build."
-          fi
+          cat Melune-source.part1 Melune-source.part2 > "$RUNNER_TEMP/Melune.zip"
+          unzip -tq "$RUNNER_TEMP/Melune.zip"
+          unzip -q "$RUNNER_TEMP/Melune.zip" -d "$RUNNER_TEMP/melune"
+          FILE="$RUNNER_TEMP/melune/Melune-main/app/build.gradle.kts"
+          VERSION=$(sed -nE 's/^[[:space:]]*versionName = "([0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' "$FILE" | head -1)
+          CODE=$(sed -nE 's/^[[:space:]]*versionCode = ([0-9]+).*/\1/p' "$FILE" | head -1)
+          test -n "$VERSION" && test "$CODE" -ge 55 || { echo "::error::Upload Melune 1.1.2 or later source parts."; exit 1; }
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@v4
-        if: steps.source.outputs.ready == 'true'
         with:
           distribution: temurin
           java-version: '21'
       - uses: android-actions/setup-android@v3
-        if: steps.source.outputs.ready == 'true'
         with:
           packages: platform-tools build-tools;36.0.0 ndk;27.2.12479018 cmake;3.22.1
       - name: Install matching Android SDK
-        if: steps.source.outputs.ready == 'true'
         run: sdkmanager 'platforms;android-37.0' || sdkmanager 'platforms;android-37'
       - uses: gradle/actions/setup-gradle@v4
-        if: steps.source.outputs.ready == 'true'
-      - name: Build optimized universal APK
-        if: steps.source.outputs.ready == 'true'
+      - name: Build and verify APK
+        id: apk
         env:
           CI: 'false'
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          OPENTUNE_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          OPENTUNE_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          OPENTUNE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          PUBLISH: ${{ inputs.publish }}
+          VERSION: ${{ steps.source.outputs.version }}
+          CODE: ${{ steps.source.outputs.code }}
         run: |
+          signed=false
+          if [[ -n "$KEYSTORE_BASE64" && -n "$OPENTUNE_KEYSTORE_PASSWORD" && -n "$OPENTUNE_KEY_ALIAS" && -n "$OPENTUNE_KEY_PASSWORD" ]]; then
+            umask 077
+            export OPENTUNE_KEYSTORE="$RUNNER_TEMP/melune-release.jks"
+            trap 'rm -f "$OPENTUNE_KEYSTORE"' EXIT
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$OPENTUNE_KEYSTORE"
+            test -s "$OPENTUNE_KEYSTORE"
+            signed=true
+          elif [[ "$PUBLISH" == "true" ]]; then
+            echo "::error::Configure all four permanent signing secrets before publishing OTA."
+            exit 1
+          else
+            echo "::warning::No permanent signing key: test APK only; OTA publication disabled."
+          fi
+          echo "signed=$signed" >> "$GITHUB_OUTPUT"
           cd "$RUNNER_TEMP/melune/Melune-main"
           chmod +x gradlew
           ./gradlew :app:assembleRelease -PuniversalOnly=true -PrequireTdlib=false --no-daemon --stacktrace
           mkdir -p "$GITHUB_WORKSPACE/artifacts"
-          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/artifacts/Melune-1.1.0.apk"
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$GITHUB_WORKSPACE/artifacts/Melune-1.1.0.apk"
+          APK="$GITHUB_WORKSPACE/artifacts/Melune-v$VERSION-universal.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$APK"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK" > "$RUNNER_TEMP/certs.txt"
+          cat "$RUNNER_TEMP/certs.txt"
+          grep -q "^package: name='com.opentune' versionCode='$CODE' versionName='$VERSION'" <("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK")
+          python3 - "$APK" "$VERSION" "$CODE" "$RUNNER_TEMP/certs.txt" <<'PY'
+          import hashlib, json, pathlib, re, sys
+          apk, version, code, certs = sys.argv[1:]
+          p = pathlib.Path(apk)
+          signer = re.search(r"Signer #1 certificate SHA-256 digest: ([0-9a-fA-F]{64})", pathlib.Path(certs).read_text())
+          if not signer:
+              raise SystemExit("Missing signer fingerprint")
+          notes = pathlib.Path(f"fastlane/metadata/android/en-US/changelogs/{code}.txt")
+          manifest = dict(version=version, versionCode=int(code), packageName="com.opentune", bytes=p.stat().st_size, sha256=hashlib.sha256(p.read_bytes()).hexdigest(), signerSha256=signer.group(1).lower(), notes=notes.read_text() if notes.exists() else "Melune update")
+          p.with_name("latest.json").write_text(json.dumps(manifest, indent=2))
+          PY
       - uses: actions/upload-artifact@v4
-        if: steps.source.outputs.ready == 'true'
         with:
-          name: Melune-1.1.0-Android
-          path: artifacts/Melune-1.1.0.apk
+          name: Melune-${{ steps.source.outputs.version }}-${{ steps.apk.outputs.signed == 'true' && 'signed' || 'test-only' }}
+          path: artifacts/
           if-no-files-found: error
           retention-days: 14
+      - name: Publish OTA release
+        if: github.event_name == 'workflow_dispatch' && inputs.publish && steps.apk.outputs.signed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.source.outputs.version }}
+          CODE: ${{ steps.source.outputs.code }}
+        run: |
+          set -euo pipefail
+          # Compare against previous published OTA manifests, not unrelated releases.
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft == false and .prerelease == false and any(.assets[]; .name == "latest.json")) | .tag_name' > "$RUNNER_TEMP/ota-tags"
+          while IFS= read -r tag; do
+            [[ -n "$tag" ]] || continue
+            gh release download "$tag" --pattern latest.json --output "$RUNNER_TEMP/previous.json" --clobber
+            python3 - "$RUNNER_TEMP/previous.json" artifacts/latest.json <<'PY'
+          import json, sys
+          old, new = [json.load(open(p)) for p in sys.argv[1:]]
+          assert old["signerSha256"] == new["signerSha256"], "Signing certificate changed"
+          assert int(old["versionCode"]) < int(new["versionCode"]), "Version code must increase"
+          assert tuple(map(int, old["version"].split("."))) < tuple(map(int, new["version"].split("."))), "Version name must increase"
+          PY
+          done < "$RUNNER_TEMP/ota-tags"
+          cp "$RUNNER_TEMP/Melune.zip" "artifacts/Melune-v$VERSION-source.zip"
+          gh release create "v$VERSION" "artifacts/Melune-v$VERSION-universal.apk" artifacts/latest.json "artifacts/Melune-v$VERSION-source.zip" --draft --target "$GITHUB_SHA" --title "Melune $VERSION" --notes "$(jq -r .notes artifacts/latest.json)"
+          gh release edit "v$VERSION" --draft=false --latest
