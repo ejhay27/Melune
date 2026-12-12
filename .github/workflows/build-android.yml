@@ -23,9 +23,10 @@ jobs:
           if [[ -f Melune-source.part1 && -f Melune-source.part2 ]]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
             cat Melune-source.part1 Melune-source.part2 > "$RUNNER_TEMP/Melune.zip"
+            echo '77c5d216d47af83222fdc2b4d9a541b9ad3cfabc775c8f02f9a5005908bd1af4  '"$RUNNER_TEMP/Melune.zip" | sha256sum -c -
             unzip -tq "$RUNNER_TEMP/Melune.zip"
             unzip -q "$RUNNER_TEMP/Melune.zip" -d "$RUNNER_TEMP/melune"
-            grep -q 'versionName = "1.0.1"' "$RUNNER_TEMP/melune/Melune-main/app/build.gradle.kts" || { echo "::error::Upload both Melune 1.0.1 source parts first."; exit 1; }
+            grep -q 'versionName = "1.0.2"' "$RUNNER_TEMP/melune/Melune-main/app/build.gradle.kts" || { echo "::error::Upload both Melune 1.0.2 source parts first."; exit 1; }
           else
             echo "ready=false" >> "$GITHUB_OUTPUT"
             echo "::notice::Upload both source parts to begin the build."
@@ -53,12 +54,12 @@ jobs:
           chmod +x gradlew
           ./gradlew :app:assembleRelease -PuniversalOnly=true -PrequireTdlib=false --no-daemon --stacktrace
           mkdir -p "$GITHUB_WORKSPACE/artifacts"
-          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/artifacts/Melune-1.0.1.apk"
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$GITHUB_WORKSPACE/artifacts/Melune-1.0.1.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/artifacts/Melune-1.0.2.apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$GITHUB_WORKSPACE/artifacts/Melune-1.0.2.apk"
       - uses: actions/upload-artifact@v4
         if: steps.source.outputs.ready == 'true'
         with:
-          name: Melune-1.0.1-Android
-          path: artifacts/Melune-1.0.1.apk
+          name: Melune-1.0.2-Android
+          path: artifacts/Melune-1.0.2.apk
           if-no-files-found: error
           retention-days: 14
