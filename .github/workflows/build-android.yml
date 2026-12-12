@@ -5,7 +5,6 @@ on:
     branches: [main]
     paths:
       - 'Melune-source.part*'
-      - '.github/workflows/build-android.yml'
 permissions:
   contents: read
 concurrency:
@@ -26,6 +25,7 @@ jobs:
             cat Melune-source.part1 Melune-source.part2 > "$RUNNER_TEMP/Melune.zip"
             unzip -tq "$RUNNER_TEMP/Melune.zip"
             unzip -q "$RUNNER_TEMP/Melune.zip" -d "$RUNNER_TEMP/melune"
+            grep -q 'versionName = "1.0.1"' "$RUNNER_TEMP/melune/Melune-main/app/build.gradle.kts" || { echo "::error::Upload both Melune 1.0.1 source parts first."; exit 1; }
           else
             echo "ready=false" >> "$GITHUB_OUTPUT"
             echo "::notice::Upload both source parts to begin the build."
@@ -44,21 +44,21 @@ jobs:
         run: sdkmanager 'platforms;android-37.0' || sdkmanager 'platforms;android-37'
       - uses: gradle/actions/setup-gradle@v4
         if: steps.source.outputs.ready == 'true'
-      - name: Build universal debug APK
+      - name: Build optimized universal APK
         if: steps.source.outputs.ready == 'true'
         env:
           CI: 'false'
         run: |
           cd "$RUNNER_TEMP/melune/Melune-main"
           chmod +x gradlew
-          ./gradlew :app:assembleDebug -PuniversalOnly=true -PrequireTdlib=false --no-daemon --stacktrace
+          ./gradlew :app:assembleRelease -PuniversalOnly=true -PrequireTdlib=false --no-daemon --stacktrace
           mkdir -p "$GITHUB_WORKSPACE/artifacts"
-          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/artifacts/Melune-1.0.0-debug.apk"
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$GITHUB_WORKSPACE/artifacts/Melune-1.0.0-debug.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/artifacts/Melune-1.0.1.apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$GITHUB_WORKSPACE/artifacts/Melune-1.0.1.apk"
       - uses: actions/upload-artifact@v4
         if: steps.source.outputs.ready == 'true'
         with:
-          name: Melune-1.0.0-Android
-          path: artifacts/Melune-1.0.0-debug.apk
+          name: Melune-1.0.1-Android
+          path: artifacts/Melune-1.0.1.apk
           if-no-files-found: error
           retention-days: 14
