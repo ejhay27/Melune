@@ -1,0 +1,99 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 0720dd1..e888855 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -20,8 +20,8 @@ android {
+         applicationId = "com.opentune"
+         minSdk = 26
+         targetSdk = 36
+-        versionCode = 62
+-        versionName = "2.6.0"
++        versionCode = 63
++        versionName = "2.7.0"
+         // This version's store changelog, shown as What's new when a release
+         // goes out before the app's own notes for it are written.
+         val changelog = rootProject.file("fastlane/metadata/android/en-US/changelogs/$versionCode.txt")
+diff --git a/app/src/main/java/com/opentune/ui/library/ListeningRun.kt b/app/src/main/java/com/opentune/ui/library/ListeningRun.kt
+new file mode 100644
+index 0000000..ef43abc
+--- /dev/null
++++ b/app/src/main/java/com/opentune/ui/library/ListeningRun.kt
+@@ -0,0 +1,13 @@
++package com.opentune.ui.library
++
++internal fun longestRun(days: List<Long>): Int {
++    var best = 0
++    var run = 0
++    var last = -2L
++    for (day in days.toSortedSet()) {
++        run = if (day == last + 1) run + 1 else 1
++        best = maxOf(best, run)
++        last = day
++    }
++    return best
++}
+diff --git a/app/src/main/java/com/opentune/ui/library/ReplayPage.kt b/app/src/main/java/com/opentune/ui/library/ReplayPage.kt
+index fc2503f..f80c7eb 100644
+--- a/app/src/main/java/com/opentune/ui/library/ReplayPage.kt
++++ b/app/src/main/java/com/opentune/ui/library/ReplayPage.kt
+@@ -117,6 +117,25 @@ fun ReplayScreen(contentPadding: PaddingValues, actions: SongActions, onBack: ()
+     // The artists with their own photos once they're found, as in the story.
+     val shown = rememberArtistFaces(summary)
+     val topSongs = remember(summary) { summary.topSongs.mapNotNull { it.song } }
++    val downloads by com.opentune.data.download.Downloads.entries.collectAsState()
++    val savedIds = remember(downloads) {
++        downloads.filterValues { it.state == com.opentune.data.download.DownloadState.DONE }.keys.toSet()
++    }
++    val saved by androidx.compose.runtime.produceState(
++        emptyList<com.opentune.data.model.Song>(), topSongs, savedIds
++    ) {
++        value = emptyList()
++        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
++            topSongs.filter { it.videoId in savedIds && com.opentune.data.download.Downloads.fileFor(it.videoId) != null }
++        }
++    }
++    val streak = remember(records, range) {
++        val start = range.since()
++        val zone = java.time.ZoneId.systemDefault()
++        longestRun(records.asSequence().filter { it.playedAt >= start }.map {
++            java.time.Instant.ofEpochMilli(it.playedAt).atZone(zone).toLocalDate().toEpochDay()
++        }.toList())
++    }
+     var sharing by rememberSaveable { mutableStateOf(false) }
+     var story by rememberSaveable { mutableStateOf(false) }
+     var allSongs by rememberSaveable(range) { mutableStateOf(false) }
+@@ -184,6 +203,15 @@ fun ReplayScreen(contentPadding: PaddingValues, actions: SongActions, onBack: ()
+                 PlayCard(shown, range, look, onClick = { story = true }, modifier = Modifier.padding(horizontal = 16.dp))
+             }
+         }
++        if (streak > 0) item(key = "listening-run") {
++            Column(Modifier.padding(horizontal = 16.dp)) {
++                Text(if (streak == 1) "Longest streak · 1 day" else "Longest streak · $streak days",
++                    style = MaterialTheme.typography.titleMedium)
++                if (saved.isNotEmpty()) androidx.compose.material3.FilledTonalButton(
++                    onClick = { actions.playAll(saved, 0, false, "Downloaded Replay") }
++                ) { Text("Play downloaded favorites (${saved.size})") }
++            }
++        }
+         if (summary.topSongs.isNotEmpty()) {
+             item(key = "songs-head") { Section("Top songs", if (summary.songCount == 1) Tr.t("1 song played") else Tr.f("{0} songs played", "%,d".format(summary.songCount))) }
+             val top = summary.topSongs.first().listenedMs.coerceAtLeast(1L)
+diff --git a/core/src/main/java/com/opentune/data/download/Downloads.kt b/core/src/main/java/com/opentune/data/download/Downloads.kt
+index 3dff549..cd9b907 100644
+--- a/core/src/main/java/com/opentune/data/download/Downloads.kt
++++ b/core/src/main/java/com/opentune/data/download/Downloads.kt
+@@ -196,6 +196,7 @@ object Downloads {
+      */
+     fun playableFile(videoId: String): File? {
+         val file = fileFor(videoId) ?: return null
++        if (AppSettings.savingAudio) return file
+         val entry = _entries.value[videoId] ?: return null
+         val settings = AppSettings.playback.value
+         val online = AppSettings.isOnline()
+diff --git a/fastlane/metadata/android/en-US/changelogs/63.txt b/fastlane/metadata/android/en-US/changelogs/63.txt
+new file mode 100644
+index 0000000..37f9180
+--- /dev/null
++++ b/fastlane/metadata/android/en-US/changelogs/63.txt
+@@ -0,0 +1 @@
++Replay shows your longest listening streak for each period and lets you play downloaded favorites. Slow connections prioritize existing downloads.

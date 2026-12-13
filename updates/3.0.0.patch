@@ -1,0 +1,94 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index e888855..7865928 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -20,8 +20,8 @@ android {
+         applicationId = "com.opentune"
+         minSdk = 26
+         targetSdk = 36
+-        versionCode = 63
+-        versionName = "2.7.0"
++        versionCode = 64
++        versionName = "3.0.0"
+         // This version's store changelog, shown as What's new when a release
+         // goes out before the app's own notes for it are written.
+         val changelog = rootProject.file("fastlane/metadata/android/en-US/changelogs/$versionCode.txt")
+diff --git a/app/src/main/java/com/opentune/ui/circle/CircleQrFiles.kt b/app/src/main/java/com/opentune/ui/circle/CircleQrFiles.kt
+index dc65d6c..c54baac 100644
+--- a/app/src/main/java/com/opentune/ui/circle/CircleQrFiles.kt
++++ b/app/src/main/java/com/opentune/ui/circle/CircleQrFiles.kt
+@@ -16,11 +16,15 @@ import com.google.zxing.common.HybridBinarizer
+ import com.google.zxing.qrcode.QRCodeWriter
+ import java.io.File
+ 
+-internal fun qrShare(context:Context, text:String):Intent {
++internal fun musicQrBitmap(text: String): Bitmap {
+     val size=768
+     val matrix=QRCodeWriter().encode(text,BarcodeFormat.QR_CODE,size,size,mapOf(EncodeHintType.MARGIN to 4))
+     val pixels=IntArray(size*size){i->if(matrix[i%size,i/size])android.graphics.Color.BLACK else android.graphics.Color.WHITE}
+-    val bitmap=Bitmap.createBitmap(pixels,size,size,Bitmap.Config.ARGB_8888)
++    return Bitmap.createBitmap(pixels,size,size,Bitmap.Config.ARGB_8888)
++}
++
++internal fun qrShare(context:Context, text:String):Intent {
++    val bitmap = musicQrBitmap(text)
+     val dir=File(context.cacheDir,"shared").apply{mkdirs()}
+     val file=File(dir,"melune-circle-qr.png")
+     try { file.outputStream().use{bitmap.compress(Bitmap.CompressFormat.PNG,100,it)} } finally { bitmap.recycle() }
+diff --git a/app/src/main/java/com/opentune/ui/components/SongMenu.kt b/app/src/main/java/com/opentune/ui/components/SongMenu.kt
+index 3d2c44a..39286c0 100644
+--- a/app/src/main/java/com/opentune/ui/components/SongMenu.kt
++++ b/app/src/main/java/com/opentune/ui/components/SongMenu.kt
+@@ -61,6 +61,7 @@ import androidx.compose.ui.draw.clip
+ import androidx.compose.ui.draw.drawWithCache
+ import androidx.compose.animation.core.animateFloat
+ import androidx.compose.ui.graphics.vector.ImageVector
++import androidx.compose.ui.graphics.asImageBitmap
+ import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.text.style.TextOverflow
+@@ -154,7 +155,8 @@ fun SongMenuSheet(
+     var pickPlaylist by remember { mutableStateOf(false) }
+     var ringtone by remember { mutableStateOf(false) }
+     var recommendationOptions by remember { mutableStateOf(false) }
+-    var shareOptions by remember { mutableStateOf(false) }
++    var shareOptions by remember(song.videoId) { mutableStateOf(false) }
++    var qrAt by remember(song.videoId) { mutableStateOf<Long?>(null) }
+     val close = onDismiss
+     // The quick actions wear the song's cover, as its song sheet does: one family of tonal
+     // circles from the cover's colour, its clearest colour for what's on.
+@@ -308,8 +310,27 @@ fun SongMenuSheet(
+             Spacer(Modifier.size(12.dp))
+         }
+     }
++    qrAt?.let { position ->
++        val code = remember(song.videoId, position) {
++            val link = com.opentune.ui.Links.songLink(song.videoId, position)
++            com.opentune.ui.circle.musicQrBitmap(link).asImageBitmap()
++        }
++        androidx.compose.material3.AlertDialog(
++            onDismissRequest = { qrAt = null },
++            title = { Text("Continue on another device") },
++            text = {
++                Column {
++                    Text(song.title)
++                    androidx.compose.foundation.Image(code, "Song link QR code", Modifier.size(248.dp))
++                    Text("Scan to open at ${com.opentune.ui.formatTime(position)}. Some players start at the beginning.")
++                }
++            },
++            confirmButton = { androidx.compose.material3.TextButton(onClick = { qrAt = null }) { Text("Done") } }
++        )
++    }
+     if(shareOptions) androidx.compose.material3.AlertDialog(onDismissRequest={shareOptions=false},title={Text("Share music")},text={Column {
+         val (at,length)=actions?.progressOf?.invoke(song) ?: (0L to 0L)
++        androidx.compose.material3.TextButton(onClick = { shareOptions = false; qrAt = at }) { Text("Show QR code") }
+         androidx.compose.material3.TextButton(onClick={shareOptions=false;com.opentune.ui.share.ShareCard.share(context,song,at,length);onDismiss()}){Text("Share song")}
+         androidx.compose.material3.TextButton(onClick={shareOptions=false;com.opentune.ui.share.ShareCard.share(context,song,at,length,fromHere=true);onDismiss()}){Text("Share from ${com.opentune.ui.formatTime(at)}")}
+     }},confirmButton={androidx.compose.material3.TextButton(onClick={shareOptions=false}){Text("Cancel")}})
+diff --git a/fastlane/metadata/android/en-US/changelogs/64.txt b/fastlane/metadata/android/en-US/changelogs/64.txt
+new file mode 100644
+index 0000000..d0ff959
+--- /dev/null
++++ b/fastlane/metadata/android/en-US/changelogs/64.txt
+@@ -0,0 +1 @@
++Scan a QR code from the song share menu to open a timestamped music link on another device. The receiving app decides whether to honor the timestamp.

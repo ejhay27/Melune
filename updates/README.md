@@ -1,0 +1,18 @@
+# Melune Android preview
+
+These cumulative patches use the two original 2.5.1 source parts at commit 768ae325. The archive on main is unchanged. To prepare any milestone from the repository root, run the following with a fresh directory.
+
+    bash updates/prepare.sh 2.5.2 /tmp/melune-252
+    cd /tmp/melune-252/Melune-main
+    bash gradlew :core:testDebugUnitTest --tests '*StreamRecoveryTest' :app:assembleRelease -PuniversalOnly=true -PrequireTdlib=false
+
+Use 2.6.0, 2.7.0 or 3.0.0 with a different directory to include later stages. Melune.zip in each output contains its complete source. The existing release workflow needs the original two parts replaced with the new split archive to publish a milestone. Never publish a debug-signed APK. Retire patches when rebasing the source parts.
+
+## Release checks
+
+- 2.5.2 (61). Check Songs in Search, Library and the player. Keep account, destructive sync, external link and attribution text accurate. Under Sound and quality, test Slow connection on both networks. Automatic recovery responds to Media3 stream depletion, not initial startup. Test at 96 kbps, interrupt for 15 seconds, then restore. Confirm new uncached audio requests prefer approximately 64 kbps for 10 minutes after rebuffering and return to the selected setting later. Already resolved URLs and existing playback may keep their quality. Compare stalls per 30 minutes with 2.5.1. Test seek, local files and airplane mode. A five-second resume target can increase the wait after a stall.
+- 2.6.0 (62). Have a consenting friend share a Circle profile. Confirm the mix uses only matching top-three artist names and your own history. Hide the card when no match exists or the profile is private. No history upload or compatibility percentage.
+- 2.7.0 (63). Check calendar-day streaks across midnight and daylight saving boundaries. Try a Replay period containing saved and unsaved songs in airplane mode. The downloaded selection includes verified files from up to 25 top songs. With Slow connection or temporary recovery active, saved copies take precedence over online playback.
+- 3.0.0 (64). After ten seconds of a catalog track, open Share and Show QR code. Scan on a second phone. Verify the track and timestamp. The link opens in the receiving app and does not transfer a queue or stop the first device.
+
+Test upgrades with a backed-up profile and the existing signing identity before any OTA publication. No production release has been made.

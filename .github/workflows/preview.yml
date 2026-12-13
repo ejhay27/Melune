@@ -1,0 +1,36 @@
+name: Melune preview
+on:
+  push:
+    branches: [preview/melune-2.5.2-to-3.0.0]
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash updates/prepare.sh 3.0.0 "$RUNNER_TEMP/preview"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools build-tools;36.0.0 ndk;27.2.12479018 cmake;3.22.1
+      - run: sdkmanager 'platforms;android-37.0' || sdkmanager 'platforms;android-37'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compile preview without release secrets
+        env:
+          CI: 'false'
+        run: |
+          cd "$RUNNER_TEMP/preview/Melune-main"
+          bash gradlew :app:assembleRelease -PuniversalOnly=true -PrequireTdlib=false --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/Melune-preview.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Melune-preview-test-only
+          path: Melune-preview.apk
+          retention-days: 7

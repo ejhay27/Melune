@@ -1,0 +1,311 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index e8e4484..bf818a0 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -20,8 +20,8 @@ android {
+         applicationId = "com.opentune"
+         minSdk = 26
+         targetSdk = 36
+-        versionCode = 60
+-        versionName = "2.5.1"
++        versionCode = 61
++        versionName = "2.5.2"
+         // This version's store changelog, shown as What's new when a release
+         // goes out before the app's own notes for it are written.
+         val changelog = rootProject.file("fastlane/metadata/android/en-US/changelogs/$versionCode.txt")
+diff --git a/app/src/main/java/com/opentune/ui/components/PlaylistPicker.kt b/app/src/main/java/com/opentune/ui/components/PlaylistPicker.kt
+index 4389793..f0a309d 100644
+--- a/app/src/main/java/com/opentune/ui/components/PlaylistPicker.kt
++++ b/app/src/main/java/com/opentune/ui/components/PlaylistPicker.kt
+@@ -404,7 +404,7 @@ internal fun localTarget(p: LocalPlaylist, already: Int, add: () -> Unit, remove
+ 
+ /** One of the account's playlists on YouTube Music, to pick. */
+ internal fun accountTarget(p: UserPlaylist, already: Int?, add: () -> Unit, remove: (() -> Unit)? = null) = PickTarget(
+-    "yt:${p.playlistId}", p.title, p.subtitle.ifBlank { "YouTube Music" }, already,
++    "yt:${p.playlistId}", p.title, p.subtitle.ifBlank { "Songs" }, already,
+     { m -> Artwork(p.thumbnailUrl, m, RectangleShape, placeholder = ImageVector.vectorResource(AppIcons.QueueMusic)) },
+     add,
+     remove,
+diff --git a/app/src/main/java/com/opentune/ui/library/LibraryHome.kt b/app/src/main/java/com/opentune/ui/library/LibraryHome.kt
+index 6188c6d..a6168ab 100644
+--- a/app/src/main/java/com/opentune/ui/library/LibraryHome.kt
++++ b/app/src/main/java/com/opentune/ui/library/LibraryHome.kt
+@@ -1128,7 +1128,7 @@ private fun ActionLine(icon: ImageVector?, title: String, subtitle: String, pict
+ @Composable
+ private fun GroupLabel(name: String) {
+     Text(
+-        name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
++        if (name == "YouTube Music") "Songs" else name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+         color = MaterialTheme.colorScheme.onSurfaceVariant,
+         modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 4.dp),
+     )
+@@ -1168,7 +1168,7 @@ private fun PlaylistTile(row: LibraryPlaylistRow, modifier: Modifier = Modifier)
+             if (row.local != null && row.url == null) com.opentune.ui.components.PlaylistCover(row.title,
+                 row.local.songs.map { it.thumbnailUrl }, cover, MaterialTheme.shapes.medium, named = false)
+             else Artwork(row.url.artworkAt(CARD_ART_PX), cover, MaterialTheme.shapes.medium)
+-            TileText(row.title, if (row.local != null) "${row.source} · ${row.subtitle}" else row.subtitle, card?.second)
++            TileText(row.title, if (row.local != null) "${if (row.source == "YouTube Music") "Songs" else row.source} · ${row.subtitle}" else row.subtitle, card?.second)
+         }
+     }
+ }
+@@ -1980,7 +1980,7 @@ private fun PlaylistHero(
+     ) {
+         run {
+             Text(name, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, textAlign = com.opentune.ui.browse.LocalHeroTextAlign.current, maxLines = 2, overflow = TextOverflow.Ellipsis)
+-            if (source.isNotBlank()) Text(source, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = com.opentune.ui.browse.LocalHeroTextAlign.current, modifier = Modifier.padding(top = 4.dp))
++            if (source.isNotBlank()) Text(if (source == "YouTube Music") "Songs" else source, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = com.opentune.ui.browse.LocalHeroTextAlign.current, modifier = Modifier.padding(top = 4.dp))
+             Text(meta, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = com.opentune.ui.browse.LocalHeroTextAlign.current, modifier = Modifier.padding(top = 6.dp))
+             Spacer(Modifier.height(20.dp))
+             buttons()
+diff --git a/app/src/main/java/com/opentune/ui/player/SourceQualityBadge.kt b/app/src/main/java/com/opentune/ui/player/SourceQualityBadge.kt
+index 9103c22..0ba6399 100644
+--- a/app/src/main/java/com/opentune/ui/player/SourceQualityBadge.kt
++++ b/app/src/main/java/com/opentune/ui/player/SourceQualityBadge.kt
+@@ -353,7 +353,7 @@ internal fun Modifier.lightBeam(on: Boolean, still: Boolean = false, color: Colo
+ 
+ internal fun sourceQualityLabel(source: NerdStats.Source?, format: AudioFormatInfo?): String {
+     if (source == null) return "Resolving audio…"
+-    val provider = source.provider.removePrefix("YouTube · ")
++    val provider = source.provider.replaceFirst(Regex("^YouTube( Music)?(?= · |$)"), "Songs")
+     if (source.provider.startsWith("Checking highest")) return "Checking highest quality…"
+     val codec = format?.codec
+     val bits = format?.bitDepth ?: source.bits
+diff --git a/app/src/main/java/com/opentune/ui/search/SearchViewModel.kt b/app/src/main/java/com/opentune/ui/search/SearchViewModel.kt
+index 8ab7170..a810167 100644
+--- a/app/src/main/java/com/opentune/ui/search/SearchViewModel.kt
++++ b/app/src/main/java/com/opentune/ui/search/SearchViewModel.kt
+@@ -25,7 +25,7 @@ import kotlinx.coroutines.Dispatchers
+ 
+ /** Where Search looks: YouTube Music, your own library, or your audio add-ons. */
+ enum class SearchSource(val label: String, val placeholder: String) {
+-    YOUTUBE("YouTube", "Songs, albums, artists"),
++    YOUTUBE("Songs", "Tracks, albums, artists"),
+     LIBRARY("Library", "Songs, artists and albums"),
+     ADDONS("Add-ons", "Search your add-ons"),
+ }
+diff --git a/app/src/main/java/com/opentune/ui/settings/SettingsLayout.kt b/app/src/main/java/com/opentune/ui/settings/SettingsLayout.kt
+index ffa9e59..d91f48f 100644
+--- a/app/src/main/java/com/opentune/ui/settings/SettingsLayout.kt
++++ b/app/src/main/java/com/opentune/ui/settings/SettingsLayout.kt
+@@ -51,7 +51,7 @@ internal val SETTINGS_CATEGORIES = listOf(
+     SettingsCategory(
+         "audio", "Sound and quality", "Streaming quality, lossless, loudness, effects and bit-perfect output", AppIcons.GraphicEq,
+         listOf(
+-            "Streaming quality" to listOf("On Wi-Fi", "On mobile data", "Upgrade quality while playing"),
++            "Streaming quality" to listOf("Slow connection", "Automatic recovery", "On Wi-Fi", "On mobile data", "Upgrade quality while playing"),
+             "Lossless" to listOf("Lossless streaming", "Audio sources", "Unmetered networks only", "Not on the phone's speaker"),
+             "Loudness" to listOf("Loudness normalization", "Volume level", "Normalize on the phone speaker"),
+             "Effects" to listOf("Equalizer", "Clarity", "Spatial audio", "System audio effects"),
+diff --git a/app/src/main/java/com/opentune/ui/settings/SettingsScreen.kt b/app/src/main/java/com/opentune/ui/settings/SettingsScreen.kt
+index 7dd3d19..823aef3 100644
+--- a/app/src/main/java/com/opentune/ui/settings/SettingsScreen.kt
++++ b/app/src/main/java/com/opentune/ui/settings/SettingsScreen.kt
+@@ -906,7 +906,7 @@ private fun settingsSections(
+             title = "Download quality",
+             options = AudioQuality.entries,
+             selected = lib.downloadQuality,
+-            label = { "${it.label} · ${if (it == AudioQuality.MAX) "Lossless from add-ons when available; YouTube fallback" else it.summary}" },
++            label = { "${it.label} · ${if (it == AudioQuality.MAX) "Lossless from add-ons when available; standard audio fallback" else it.summary}" },
+             onSelect = { q -> AppSettings.updateLibrary { it.copy(downloadQuality = q) } },
+             onDismiss = { downloadQualityDialog = false },
+         )
+@@ -1067,6 +1067,16 @@ private fun settingsSections(
+             "Audio quality",
+             listOfNotNull(
+                 // The two look alike; the one for the network in use now says so.
++                Entry("Slow connection", "low bandwidth weak network buffering") {
++                    ToggleRow("Slow connection", pb.slowConnection, { v -> AppSettings.updatePlayback { it.copy(slowConnection = v) } },
++                        summary = "Prefer about 64 kbps for new streams on Wi-Fi and mobile data. Your usual quality settings are kept.",
++                        icon = ImageVector.vectorResource(AppIcons.NetworkCell))
++                },
++                Entry("Automatic recovery", "buffering stalls network") {
++                    ToggleRow("Automatic recovery", pb.autoRecovery, { v -> AppSettings.updatePlayback { it.copy(autoRecovery = v) } },
++                        summary = "After a streaming stall, prefer low quality for new streams for 10 minutes.",
++                        icon = ImageVector.vectorResource(AppIcons.Wifi))
++                },
+                 Entry("On Wi-Fi", "stream quality bitrate") {
+                     NavRow("On Wi-Fi", { qualityDialog = true }, summary = if (!metered) "In use now" else null, icon = ImageVector.vectorResource(AppIcons.Wifi), value = pb.wifiQuality.label)
+                 },
+@@ -1088,7 +1098,7 @@ private fun settingsSections(
+                     ToggleRow("Lossless at other quality levels", pb.losslessStreaming, { v -> AppSettings.updatePlayback { it.copy(losslessStreaming = v) } }, summary = "Checks your add-ons at other quality levels too", icon = ImageVector.vectorResource(AppIcons.HighQuality))
+                 },
+                 Entry("Unmetered networks only", "flac saavn mobile wifi data") {
+-                    ToggleRow("Unmetered networks only", pb.losslessWifiOnly, { v -> AppSettings.updatePlayback { it.copy(losslessWifiOnly = v) } }, summary = "Uses YouTube on mobile data, even with Lossless on", icon = ImageVector.vectorResource(AppIcons.Wifi))
++                    ToggleRow("Unmetered networks only", pb.losslessWifiOnly, { v -> AppSettings.updatePlayback { it.copy(losslessWifiOnly = v) } }, summary = "Uses standard audio on mobile data, even with Lossless on", icon = ImageVector.vectorResource(AppIcons.Wifi))
+                 },
+                 Entry("Not on the phone's speaker", "flac lossless speaker headphones bluetooth output") {
+                     ToggleRow("Not on the phone's speaker", pb.losslessOffSpeaker, { v -> AppSettings.updatePlayback { it.copy(losslessOffSpeaker = v) } }, summary = "When on, the phone's own speaker plays YouTube even with Lossless selected. Headphones, Bluetooth, USB and other outputs still get FLAC", icon = ImageVector.vectorResource(AppIcons.HighQuality))
+diff --git a/core/src/main/java/com/opentune/data/lossless/ExternalStreams.kt b/core/src/main/java/com/opentune/data/lossless/ExternalStreams.kt
+index 1ccbd39..73a8c81 100644
+--- a/core/src/main/java/com/opentune/data/lossless/ExternalStreams.kt
++++ b/core/src/main/java/com/opentune/data/lossless/ExternalStreams.kt
+@@ -154,10 +154,12 @@ object ExternalStreams {
+ 
+     /** [playing]: for what plays now, which the output matters to; a download keeps its FLAC whatever plays it later. */
+     fun allowed(lossless: Boolean? = null, playing: Boolean = true): Boolean = AppSettings.playback.value.let {
+-        val maximum = AppSettings.effectiveAudioQuality == AudioQuality.MAX
++        if (playing && AppSettings.savingAudio) return@let false
++        val quality = AppSettings.configuredAudioQuality
++        val maximum = quality == AudioQuality.MAX
+         val flac = (maximum || it.losslessStreaming) && !(playing && speakerHold())
+         val enabled = when (lossless) { true -> flac; false -> it.jioSaavnQuality; null -> flac || it.jioSaavnQuality }
+-        enabled && (lossless != false || AppSettings.effectiveAudioQuality.maxKbps >= 320) &&
++        enabled && (lossless != false || quality.maxKbps >= 320) &&
+             (!it.losslessWifiOnly || !AppSettings.onMeteredNetwork())
+     }
+ 
+diff --git a/core/src/main/java/com/opentune/data/settings/AppSettings.kt b/core/src/main/java/com/opentune/data/settings/AppSettings.kt
+index b052f4a..560f72b 100644
+--- a/core/src/main/java/com/opentune/data/settings/AppSettings.kt
++++ b/core/src/main/java/com/opentune/data/settings/AppSettings.kt
+@@ -437,6 +437,8 @@ data class PlaybackSettings(
+     val sleepWindDown: Boolean = true,
+     val wifiQuality: AudioQuality = AudioQuality.MAX,
+     val mobileQuality: AudioQuality = AudioQuality.MAX,
++    val slowConnection: Boolean = false,
++    val autoRecovery: Boolean = true,
+     /**
+      * Carry the signal to the output as 32-bit float. With float output on, the
+      * decoder is asked for high-res PCM rather than 16-bit (Android 12+ FLAC
+@@ -1240,9 +1242,23 @@ object AppSettings {
+     val recentAddonSearches: StateFlow<List<String>> = _recentAddonSearches.asStateFlow()
+ 
+     /** Read by StreamResolver on every resolve: the ceiling for the network in use. */
+-    val effectiveAudioQuality: AudioQuality
++    val configuredAudioQuality: AudioQuality
+         get() = _playback.value.let { if (onMeteredNetwork()) it.mobileQuality else it.wifiQuality }
+ 
++    private val recovery = StreamRecovery()
++
++    internal fun onStreamStall() {
++        if (_playback.value.autoRecovery) recovery.stalled(android.os.SystemClock.elapsedRealtime())
++    }
++
++    val savingAudio: Boolean
++        get() = _playback.value.let {
++            recovery.active(android.os.SystemClock.elapsedRealtime(), it.slowConnection, it.autoRecovery)
++        }
++
++    val effectiveAudioQuality: AudioQuality
++        get() = if (savingAudio) AudioQuality.LOW else configuredAudioQuality
++
+     /** Whether the phone has a working internet connection right now. */
+     fun isOnline(): Boolean {
+         val cm = connectivity ?: return true
+diff --git a/core/src/main/java/com/opentune/data/settings/StreamRecovery.kt b/core/src/main/java/com/opentune/data/settings/StreamRecovery.kt
+new file mode 100644
+index 0000000..4f725c4
+--- /dev/null
++++ b/core/src/main/java/com/opentune/data/settings/StreamRecovery.kt
+@@ -0,0 +1,13 @@
++package com.opentune.data.settings
++
++/** Process-local. The player writes on its playback thread and resolvers read on IO. */
++internal class StreamRecovery {
++    @Volatile private var untilMs = 0L
++
++    fun stalled(nowMs: Long) {
++        untilMs = nowMs + 600_000L
++    }
++
++    fun active(nowMs: Long, manual: Boolean, automatic: Boolean): Boolean =
++        manual || (automatic && nowMs < untilMs)
++}
+diff --git a/core/src/main/java/com/opentune/playback/LossyHoldBack.kt b/core/src/main/java/com/opentune/playback/LossyHoldBack.kt
+index 78aa7fa..ffd9a61 100644
+--- a/core/src/main/java/com/opentune/playback/LossyHoldBack.kt
++++ b/core/src/main/java/com/opentune/playback/LossyHoldBack.kt
+@@ -46,6 +46,7 @@ internal class LossyHoldBack(
+     private val playing: () -> String? = { null },
+     private val whole: () -> Boolean = { false },
+     private val saving: () -> Boolean = { false },
++    private val onStreamStall: () -> Unit = {},
+     private val onHold: () -> Unit = {},
+     private val held: () -> Boolean,
+ ) : LoadControl {
+@@ -88,7 +89,12 @@ internal class LossyHoldBack(
+         if (enough) { onHold(); return false }
+         return base.shouldContinuePreloading(playerId, timeline, mediaPeriodId, bufferedDurationUs)
+     }
+-    override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean = base.shouldStartPlayback(parameters)
++    override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean {
++        if (parameters.rebuffering && parameters.playWhenReady && loading(parameters)?.let(::streamed) == true) {
++            onStreamStall()
++        }
++        return base.shouldStartPlayback(parameters)
++    }
+     override fun shouldStartPlayback(timeline: Timeline, mediaPeriodId: MediaSource.MediaPeriodId, bufferedDurationUs: Long,
+         playbackSpeed: Float, rebuffering: Boolean, targetLiveOffsetUs: Long): Boolean =
+         base.shouldStartPlayback(timeline, mediaPeriodId, bufferedDurationUs, playbackSpeed, rebuffering, targetLiveOffsetUs)
+diff --git a/core/src/main/java/com/opentune/playback/PlaybackService.kt b/core/src/main/java/com/opentune/playback/PlaybackService.kt
+index a45c435..4571c6f 100644
+--- a/core/src/main/java/com/opentune/playback/PlaybackService.kt
++++ b/core/src/main/java/com/opentune/playback/PlaybackService.kt
+@@ -520,7 +520,7 @@ class PlaybackService : MediaLibraryService() {
+         // which is video-sized caution. A stream starts after half a second buffered
+         // and a local file after a quarter second.
+         val loadControl = DefaultLoadControl.Builder()
+-            .setBufferDurationsMsForStreaming(30_000, FAR_BUFFER_MS, 500, 2_000)
++            .setBufferDurationsMsForStreaming(30_000, FAR_BUFFER_MS, 500, 5_000)
+             .setBufferDurationsMsForLocalPlayback(5_000, FAR_BUFFER_MS, 250, 500)
+             // The byte ceiling decides, not the time one: a whole song at CD
+             // quality, a couple of minutes at 24-bit/96 kHz, so a fetched track is
+@@ -542,7 +542,8 @@ class PlaybackService : MediaLibraryService() {
+                     whole = { wholeFlacAhead },
+                     // Data saver: the song a couple of minutes ahead, the next its first seconds,
+                     // and half a minute while paused. Each hold ends the request under it at once.
+-                    saving = com.opentune.data.DataPolicy::saving,
++                    saving = { AppSettings.savingAudio || com.opentune.data.DataPolicy.saving() },
++                    onStreamStall = AppSettings::onStreamStall,
+                     onHold = HangUpWhenIdle.Watch::held,
+                 ) { lossyHeldBack?.isActive == true },
+             )
+@@ -624,7 +625,7 @@ class PlaybackService : MediaLibraryService() {
+         }
+         scope.launch { trackListening(player) }
+         scope.launch {
+-            AppSettings.playback.map { listOf(it.losslessStreaming, it.losslessWifiOnly, it.losslessOffSpeaker, it.losslessHiRes, it.jioSaavnQuality, it.qobuzRelayUrl, it.wifiQuality, it.mobileQuality) }
++            AppSettings.playback.map { listOf(it.losslessStreaming, it.losslessWifiOnly, it.losslessOffSpeaker, it.losslessHiRes, it.jioSaavnQuality, it.qobuzRelayUrl, it.wifiQuality, it.mobileQuality, it.slowConnection, it.autoRecovery) }
+                 .distinctUntilChanged().collect { recheckExternal(player) }
+         }
+         scope.launch {
+@@ -3256,7 +3257,7 @@ class PlaybackService : MediaLibraryService() {
+     }
+ 
+     /** On an unmetered network, and not saving data there (Data saver set to Always): what's only done on Wi-Fi. */
+-    private fun unmeteredAndFree(): Boolean = !AppSettings.onMeteredNetwork() && !com.opentune.data.DataPolicy.saving()
++    private fun unmeteredAndFree(): Boolean = !AppSettings.savingAudio && !AppSettings.onMeteredNetwork() && !com.opentune.data.DataPolicy.saving()
+ 
+     private fun preloadDurationUs(): Long {
+         if (!AppSettings.playback.value.preloadUpcoming) return 0L
+diff --git a/core/src/test/java/com/opentune/playback/StreamRecoveryTest.kt b/core/src/test/java/com/opentune/playback/StreamRecoveryTest.kt
+new file mode 100644
+index 0000000..1f2a90a
+--- /dev/null
++++ b/core/src/test/java/com/opentune/playback/StreamRecoveryTest.kt
+@@ -0,0 +1,18 @@
++package com.opentune.playback
++
++import com.opentune.data.settings.StreamRecovery
++import org.junit.Test
++
++class StreamRecoveryTest {
++    @Test fun boundedFallback() {
++        val r = StreamRecovery()
++        check(!r.active(0, false, true))
++        r.stalled(100)
++        check(r.active(600099, false, true))
++        check(!r.active(600100, false, true))
++        check(!r.active(200, false, false))
++        check(r.active(900000, true, false))
++        r.stalled(1000)
++        check(r.active(600100, false, true))
++    }
++}
+diff --git a/fastlane/metadata/android/en-US/changelogs/61.txt b/fastlane/metadata/android/en-US/changelogs/61.txt
+new file mode 100644
+index 0000000..844ab1c
+--- /dev/null
++++ b/fastlane/metadata/android/en-US/changelogs/61.txt
+@@ -0,0 +1 @@
++Songs replaces catalog labels in Search and Library. Slow connection prefers lighter audio. Automatic recovery temporarily lowers quality for newly resolved streams after a stall. Streaming waits for a larger buffer before resuming.

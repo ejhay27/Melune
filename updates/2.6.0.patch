@@ -1,0 +1,97 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index bf818a0..0720dd1 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -20,8 +20,8 @@ android {
+         applicationId = "com.opentune"
+         minSdk = 26
+         targetSdk = 36
+-        versionCode = 61
+-        versionName = "2.5.2"
++        versionCode = 62
++        versionName = "2.6.0"
+         // This version's store changelog, shown as What's new when a release
+         // goes out before the app's own notes for it are written.
+         val changelog = rootProject.file("fastlane/metadata/android/en-US/changelogs/$versionCode.txt")
+diff --git a/app/src/main/java/com/opentune/ui/AppRoot.kt b/app/src/main/java/com/opentune/ui/AppRoot.kt
+index 1120b8a..acbb430 100644
+--- a/app/src/main/java/com/opentune/ui/AppRoot.kt
++++ b/app/src/main/java/com/opentune/ui/AppRoot.kt
+@@ -930,7 +930,7 @@ fun AppRoot(vm: PlayerViewModel) {
+                         page("equalizer") { EqualizerScreen(content, onBack = { nav.popBackStack() }) }
+                         page("local") { LocalMusicScreen(content, actions, onBack = { nav.popBackStack() }) }
+                         page("history") { com.opentune.ui.library.ListeningHistoryScreen(content, actions, onBack = { nav.popBackStack() }) }
+-                        page("circle") { com.opentune.ui.circle.CircleScreen(content, onBack = { nav.popBackStack() }, onSettings = { pages.open("settings") }, onActivity = { pages.open("replay") }, onSpaces = { pages.open("spaces") }, onJam = { pages.open("together") }) }
++                        page("circle") { com.opentune.ui.circle.CircleScreen(content, actions = actions, onBack = { nav.popBackStack() }, onSettings = { pages.open("settings") }, onActivity = { pages.open("replay") }, onSpaces = { pages.open("spaces") }, onJam = { pages.open("together") }) }
+                         page("spaces") { com.opentune.ui.resonance.SpacesScreen(content, onBack = { nav.popBackStack() }, onPlay = { vm.togglePlayPause() }, onJam = { pages.open("together") }) }
+                         page("verse") { com.opentune.ui.resonance.VerseScreen(content, onBack = { nav.popBackStack() }, onPlay = { item ->
+                             val saved = song?.takeIf { it.videoId == item.id } ?: com.opentune.data.history.History.records.value.firstOrNull { it.videoId == item.id }?.toSong() ?: item.id.takeIf { com.opentune.data.isYouTubeId(it) }?.let { com.opentune.data.model.Song(it,item.title,item.artist,null) }
+diff --git a/app/src/main/java/com/opentune/ui/circle/CircleScreen.kt b/app/src/main/java/com/opentune/ui/circle/CircleScreen.kt
+index f98640f..a0b4145 100644
+--- a/app/src/main/java/com/opentune/ui/circle/CircleScreen.kt
++++ b/app/src/main/java/com/opentune/ui/circle/CircleScreen.kt
+@@ -40,7 +40,7 @@ import com.opentune.ui.account.QrScannerDialog
+ import com.opentune.ui.together.QrCode
+ 
+ @Composable
+-fun CircleScreen(content: PaddingValues, onBack: () -> Unit, onSettings: () -> Unit, onActivity: () -> Unit, onSpaces: () -> Unit = {}, onJam: () -> Unit = {}) {
++fun CircleScreen(content: PaddingValues, actions: com.opentune.ui.browse.SongActions, onBack: () -> Unit, onSettings: () -> Unit, onActivity: () -> Unit, onSpaces: () -> Unit = {}, onJam: () -> Unit = {}) {
+     val profile by Circle.view.collectAsState()
+     val online by Circle.online.collectAsState()
+     val presence by Circle.presence.collectAsState()
+@@ -98,7 +98,23 @@ fun CircleScreen(content: PaddingValues, onBack: () -> Unit, onSettings: () -> U
+         val c=profile.friends.firstOrNull{it.id==contact.id}
+         if(c==null){LaunchedEffect(contact.id){selected=null};return}
+         val details=remoteProfiles[c.id]
+-        FriendProfileScreen(c,details,presence[c.id],content,onBack={selected=null},onInvite={spaces->if(Circle.invite(c.id,spaces)){if(spaces)onSpaces()else onJam()}},onRemove={block->Circle.remove(c.id,block);selected=null})
++        val shared = if (details?.shared == true) details.favorites else emptyList()
++        val common = remember(history, shared) {
++            val mine = history.groupBy { it.artist.trim().lowercase() }
++                .entries.sortedByDescending { group -> group.value.sumOf { it.listenedMs } }
++                .map { it.key }.filter { it.isNotBlank() }.take(3)
++            shared.filter { it.trim().lowercase() in mine }.distinctBy { it.trim().lowercase() }
++        }
++        val mix = remember(history, common) {
++            val pools = common.map { artist ->
++                history.filter { it.artist.trim().equals(artist.trim(), ignoreCase = true) }
++                    .distinctBy { it.videoId }.take(20)
++            }
++            (0 until 20).flatMap { i -> pools.mapNotNull { it.getOrNull(i) } }
++                .distinctBy { it.videoId }.take(20).map { it.toSong() }
++        }
++        FriendProfileScreen(c,details,presence[c.id],content,common,mix.size,
++            onMix = { if (mix.isNotEmpty()) actions.playAll(mix, 0, false, "Circle mix") },onBack={selected=null},onInvite={spaces->if(Circle.invite(c.id,spaces)){if(spaces)onSpaces()else onJam()}},onRemove={block->Circle.remove(c.id,block);selected=null})
+         return
+     }
+     LazyColumn(Modifier.fillMaxSize().dotGradient(palette),contentPadding=content,verticalArrangement=Arrangement.spacedBy(10.dp)) {
+@@ -147,7 +163,7 @@ fun CircleScreen(content: PaddingValues, onBack: () -> Unit, onSettings: () -> U
+     }.getOrNull()}
+     if(bitmap==null)Avatar("",name,size)else Image(bitmap,null,Modifier.size(size.dp).clip(CircleShape),contentScale=ContentScale.Crop)
+ }
+-@Composable private fun FriendProfileScreen(contact:Circle.Contact,remote:Circle.FriendProfile?,activity:Circle.Listening?,content:PaddingValues,onBack:()->Unit,onInvite:(Boolean)->Unit,onRemove:(Boolean)->Unit){
++@Composable private fun FriendProfileScreen(contact:Circle.Contact,remote:Circle.FriendProfile?,activity:Circle.Listening?,content:PaddingValues,common:List<String>,mixSize:Int,onMix:()->Unit,onBack:()->Unit,onInvite:(Boolean)->Unit,onRemove:(Boolean)->Unit){
+     val name=remote?.name?:contact.name;var menu by remember{mutableStateOf(false)};var confirm by remember{mutableStateOf<Boolean?>(null)}
+     LazyColumn(Modifier.fillMaxSize().dotGradient(remote?.palette?:0),contentPadding=content,verticalArrangement=Arrangement.spacedBy(12.dp)){
+         item{PageHeader("Profile",onBack=onBack,actions={Box{TextButton(onClick={menu=true}){Text("•••")};DropdownMenu(menu,{menu=false}){DropdownMenuItem(text={Text("Remove friend")},onClick={menu=false;confirm=false});DropdownMenuItem(text={Text("Block friend")},onClick={menu=false;confirm=true})}}})}
+@@ -160,6 +176,14 @@ fun CircleScreen(content: PaddingValues, onBack: () -> Unit, onSettings: () -> U
+             if(activity!=null){Text(activity.title,color=Color.White,style=MaterialTheme.typography.titleLarge);Text(activity.artist,color=Color.LightGray)}else Text("No shared listening activity",color=Color.LightGray)
+         }}
+         item{Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){Button(onClick={onInvite(false)},modifier=Modifier.weight(1f)){Text("Invite to Jam")};FilledTonalButton(onClick={onInvite(true)},modifier=Modifier.weight(1f)){Text("Invite to Space")}}}
++        if (common.isNotEmpty() && mixSize > 0) item {
++            Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
++                Text("Favorites in common", color = Color.White, style = MaterialTheme.typography.titleMedium)
++                Text(common.joinToString(" · "), color = Color.LightGray)
++                Text("From your listening history", color = Color.LightGray)
++                Button(onClick = onMix) { Text("Play Circle mix ($mixSize)") }
++            }
++        }
+         if(remote?.shared==true && remote.favorites.isNotEmpty()){item{Column(Modifier.padding(20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){Text("Favorite artists",color=Color.White,style=MaterialTheme.typography.titleMedium);remote.favorites.forEach{Text(it,color=Color.White)}}}}
+         if(remote?.shared!=true)item{Text("Profile details are private or not available yet.",Modifier.padding(horizontal=20.dp),color=Color.LightGray,style=MaterialTheme.typography.bodySmall)}
+     }
+diff --git a/fastlane/metadata/android/en-US/changelogs/62.txt b/fastlane/metadata/android/en-US/changelogs/62.txt
+new file mode 100644
+index 0000000..e57ad8f
+--- /dev/null
++++ b/fastlane/metadata/android/en-US/changelogs/62.txt
+@@ -0,0 +1 @@
++Circle profiles now show favorite artists in common and a playable mix drawn from your listening history. No extra profile data is sent.
