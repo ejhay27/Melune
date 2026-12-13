@@ -25,13 +25,12 @@ jobs:
         id: source
         shell: bash
         run: |
-          cat Melune-source.part1 Melune-source.part2 > "$RUNNER_TEMP/Melune.zip"
-          unzip -tq "$RUNNER_TEMP/Melune.zip"
-          unzip -q "$RUNNER_TEMP/Melune.zip" -d "$RUNNER_TEMP/melune"
+          bash updates/prepare.sh 4.1.0 "$RUNNER_TEMP/melune"
+          cp "$RUNNER_TEMP/melune/Melune.zip" "$RUNNER_TEMP/Melune.zip"
           FILE="$RUNNER_TEMP/melune/Melune-main/app/build.gradle.kts"
           VERSION=$(sed -nE 's/^[[:space:]]*versionName = "([0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' "$FILE" | head -1)
           CODE=$(sed -nE 's/^[[:space:]]*versionCode = ([0-9]+).*/\1/p' "$FILE" | head -1)
-          test -n "$VERSION" && test "$CODE" -ge 55 || { echo "::error::Upload Melune 1.1.2 or later source parts."; exit 1; }
+          test "$VERSION" = 4.1.0 && test "$CODE" = 68 || { echo "::error::Expected Melune 4.1.0 build 68."; exit 1; }
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@v4
