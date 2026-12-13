@@ -1,0 +1,133 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 7865928..c1b768f 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -20,8 +20,8 @@ android {
+         applicationId = "com.opentune"
+         minSdk = 26
+         targetSdk = 36
+-        versionCode = 64
+-        versionName = "3.0.0"
++        versionCode = 65
++        versionName = "3.0.1"
+         // This version's store changelog, shown as What's new when a release
+         // goes out before the app's own notes for it are written.
+         val changelog = rootProject.file("fastlane/metadata/android/en-US/changelogs/$versionCode.txt")
+diff --git a/app/src/main/assets/melune-spaces/room.html b/app/src/main/assets/melune-spaces/room.html
+index efc22fc..111884f 100644
+--- a/app/src/main/assets/melune-spaces/room.html
++++ b/app/src/main/assets/melune-spaces/room.html
+@@ -16,9 +16,25 @@ function color(h,k){let n=parseInt(h.slice(1),16);return 'rgb('+[n>>16&255,n>>8&
+ // Static scene geometry is uploaded only when a room property changes; camera motion only updates uniforms.
+ let gpu=null,lastMeshKey='';function initGPU(){if(!gl)return;let vs=`attribute vec3 p;attribute vec3 col;uniform vec3 eye;uniform vec3 right;uniform vec3 up;uniform vec3 fwd;uniform float aspect;varying vec3 v;void main(){vec3 d=p-eye;float z=dot(d,fwd);gl_Position=vec4(dot(d,right)*1.64/aspect,dot(d,up)*1.64,z*1.004-.18,z);v=col;}`;let fs=`precision mediump float;varying vec3 v;void main(){gl_FragColor=vec4(v,1.);}`;function sh(t,src){let k=gl.createShader(t);gl.shaderSource(k,src);gl.compileShader(k);if(!gl.getShaderParameter(k,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(k));return k}let pr=gl.createProgram();gl.attachShader(pr,sh(gl.VERTEX_SHADER,vs));gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,fs));gl.linkProgram(pr);if(!gl.getProgramParameter(pr,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(pr));gl.useProgram(pr);let buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);for(let [n,o]of [['p',0],['col',12]]){let loc=gl.getAttribLocation(pr,n);gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,3,gl.FLOAT,false,24,o)}gl.enable(gl.DEPTH_TEST);gpu={pr,buf,count:0,U:Object.fromEntries(['eye','right','up','fwd','aspect'].map(n=>[n,gl.getUniformLocation(pr,n)]))}}
+ function renderGPU(all){if(!gpu)initGPU();let key=[lights,windowOpen,chromatic,couchX,couchZ,Array.from(tiles,([k,v])=>k+':'+v.i).join(',') ,peerKey].join('|');if(key!==lastMeshKey){let data=[];for(let o of all)for(let f of faces(o)){let n=parseInt(f.col.slice(1),16);let light=['screen','city','glow'].includes(f.group)||(f.group==='lamp'&&lights)?1:lights?.92:.43;let cc=[n>>16&255,n>>8&255,n&255].map(v=>Math.min(1,v*f.shade*light/255));for(let k of [0,1,2,0,2,3])data.push(...f.v[k],...cc)}gl.bindBuffer(gl.ARRAY_BUFFER,gpu.buf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(data),gl.STATIC_DRAW);gpu.count=data.length/6;lastMeshKey=key}gl.viewport(0,0,W,H);gl.clearColor(.07,.065,.12,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);let sy=Math.sin(yaw),cy=Math.cos(yaw),sp=Math.sin(pitch),cp=Math.cos(pitch);let u=gpu.U;gl.uniform3fv(u.eye,[x,sitting?1.02:1.58,z]);gl.uniform3fv(u.right,[cy,0,sy]);gl.uniform3fv(u.up,[-sy*sp,cp,cy*sp]);gl.uniform3fv(u.fwd,[sy*cp,sp,-cy*cp]);gl.uniform1f(u.aspect,W/H);gl.drawArrays(gl.TRIANGLES,0,gpu.count)}
+-function render(now){let d=Math.min(1.5,devicePixelRatio||1),ww=Math.round(c.clientWidth*d),hh=Math.round(c.clientHeight*d);if(c.width!==ww||c.height!==hh){c.width=ww;c.height=hh;W=ww;H=hh}if(!W||!H)return;if(ctx){ctx.fillStyle='#171627';ctx.fillRect(0,0,W,H)}let all=geom.filter(o=>!(windowOpen&&(o.group==='glass'||o.group==='window'))&&!(chromatic&&o.group==='rug'));if(windowOpen){all=all.filter(o=>o.group!=='city');all.push({x:-2.35,y:1.69,z:-4.13,w:2.3,h:1.76,d:.02,color:'#3a4777',group:'city'});for(let i=0;i<8;i++)all.push({x:-3.33+i*.28,y:1.10,z:-4.10,w:.23,h:.58+((i*7)%3)*.22,d:.02,color:'#20283f',group:'city'})}let couch=[{x:couchX,y:.34,z:couchZ,w:1.35,h:.5,d:2.6,color:'#85768f'},{x:couchX-.58,y:.83,z:couchZ,w:.25,h:.75,d:2.6,color:'#9785a1'}];for(let i=0;i<3;i++){couch.push({x:couchX+.04,y:.64,z:couchZ-.82+i*.82,w:1.1,h:.18,d:.78,color:'#ac9bb4'});couch.push({x:couchX-.43,y:.94,z:couchZ-.82+i*.82,w:.31,h:.55,d:.78,color:'#a18fa9'})}all=all.concat(couch);if(sharedMode)for(let i=0;i<peers.length;i++)all=all.concat(avatarBoxes(peers[i],i));for(let i=0;i<8;i++)for(let j=0;j<8;j++){let id=i+':'+j,hit=tiles.get(id),t=hit?Math.max(0,1-(now-hit.t)/2600):0;let col=chromatic?(t>0?palette[hit.i]:'#303044'):((i+j)%2?'#67534e':'#715950');all.push({x:i-3.5,y:.012,z:j-3.5,w:.985,h:.02,d:.985,color:col,group:chromatic&&t>0?'glow':'floor'})}
++function render(now){let d=Math.min(1.5,devicePixelRatio||1),ww=Math.round(c.clientWidth*d),hh=Math.round(c.clientHeight*d);if(c.width!==ww||c.height!==hh){c.width=ww;c.height=hh}W=ww;H=hh;if(!W||!H){dirty=true;return;}if(ctx){ctx.fillStyle='#171627';ctx.fillRect(0,0,W,H)}let all=geom.filter(o=>!(windowOpen&&(o.group==='glass'||o.group==='window'))&&!(chromatic&&o.group==='rug'));if(windowOpen){all=all.filter(o=>o.group!=='city');all.push({x:-2.35,y:1.69,z:-4.13,w:2.3,h:1.76,d:.02,color:'#3a4777',group:'city'});for(let i=0;i<8;i++)all.push({x:-3.33+i*.28,y:1.10,z:-4.10,w:.23,h:.58+((i*7)%3)*.22,d:.02,color:'#20283f',group:'city'})}let couch=[{x:couchX,y:.34,z:couchZ,w:1.35,h:.5,d:2.6,color:'#85768f'},{x:couchX-.58,y:.83,z:couchZ,w:.25,h:.75,d:2.6,color:'#9785a1'}];for(let i=0;i<3;i++){couch.push({x:couchX+.04,y:.64,z:couchZ-.82+i*.82,w:1.1,h:.18,d:.78,color:'#ac9bb4'});couch.push({x:couchX-.43,y:.94,z:couchZ-.82+i*.82,w:.31,h:.55,d:.78,color:'#a18fa9'})}all=all.concat(couch);if(sharedMode)for(let i=0;i<peers.length;i++)all=all.concat(avatarBoxes(peers[i],i));for(let i=0;i<8;i++)for(let j=0;j<8;j++){let id=i+':'+j,hit=tiles.get(id),t=hit?Math.max(0,1-(now-hit.t)/2600):0;let col=chromatic?(t>0?palette[hit.i]:'#303044'):((i+j)%2?'#67534e':'#715950');all.push({x:i-3.5,y:.012,z:j-3.5,w:.985,h:.02,d:.985,color:col,group:chromatic&&t>0?'glow':'floor'})}
+ if(gl){try{renderGPU(all);if(gl.isContextLost())throw Error('WebGL context lost');window.meluneRenderState='ready';return}catch(e){console.warn('Switching to compatibility renderer',e);useFallback();dirty=true;return}}if(!ctx){window.meluneRenderState='failed';return}let polys=[];for(let o of all)for(let f of faces(o)){let v=nearClip(f.v.map(transform));if(v.length<3)continue;let depth=v.reduce((a,p)=>a+p[2],0)/v.length;let a=v[0],b=v[1],q=v[2],normal=[(b[1]-a[1])*(q[2]-a[2])-(b[2]-a[2])*(q[1]-a[1]),(b[2]-a[2])*(q[0]-a[0])-(b[0]-a[0])*(q[2]-a[2]),(b[0]-a[0])*(q[1]-a[1])-(b[1]-a[1])*(q[0]-a[0])]; // painter's algorithm, both wall faces retained
+ polys.push({v,depth,col:f.col,shade:f.shade,group:f.group})}polys.sort((a,b)=>b.depth-a.depth);let focal=Math.min(W,H)*.82;for(let p of polys){ctx.beginPath();p.v.forEach((v,i)=>{let sx=W/2+v[0]*focal/v[2],sy=H/2-v[1]*focal/v[2];if(i)ctx.lineTo(sx,sy);else ctx.moveTo(sx,sy)});ctx.closePath();let lit=['screen','city','glow'].includes(p.group)||(p.group==='lamp'&&lights)?1:lights?.92:.43;ctx.fillStyle=color(p.col,p.shade*lit);ctx.fill();}window.meluneRenderState='ready';}
+ function valid(nx,nz){return Math.abs(nx)<3.7&&Math.abs(nz)<3.7&&!(Math.abs(nx-couchX)<.86&&Math.abs(nz-couchZ)<1.48)&&!(Math.abs(nx)<.79&&Math.abs(nz)<.66)&&!(nx>.0&&nz<-2.75)&&!(nx>2&&Math.abs(nz-.3)<.6)}function update(t){requestAnimationFrame(update);if(document.hidden){last=t;return}if(t-last<33)return;let dt=Math.min(.07,(t-last)/1000);last=t;if(!sitting&&(jx||jy)){let dx=(Math.cos(yaw)*jx-Math.sin(yaw)*jy)*dt*1.9,dz=(Math.sin(yaw)*jx+Math.cos(yaw)*jy)*dt*1.9;if(moving&&!guestMode){let xx=Math.max(-3,Math.min(1.5,couchX+dx)),zz=Math.max(-2,Math.min(2,couchZ+dz));if((Math.abs(xx-x)>.9||Math.abs(zz-z)>1.5)&&(Math.abs(xx)>1.55||Math.abs(zz)>2.0)){couchX=xx;couchZ=zz}}else{if(valid(x+dx,z))x+=dx;if(valid(x,z+dz))z+=dz}dirty=true}let id=Math.floor(x+4)+':'+Math.floor(z+4);if(chromatic&&id!==lastTile){tiles.set(id,{t,i:Math.floor(t/123)%5});lastTile=id;dirty=true}let fading=false;for(let [k,v] of tiles){if(t-v.t>2600){tiles.delete(k);dirty=true}else fading=true}if(dirty){dirty=false;try{render(t)}catch(e){console.error(e);if(gl){useFallback();dirty=true}else window.meluneRenderState='failed'}}}
+-let drag=null;function bindCanvas(){c.onpointerdown=e=>{drag=[e.clientX,e.clientY];c.setPointerCapture(e.pointerId)};c.onpointermove=e=>{if(!drag)return;yaw+=(e.clientX-drag[0])*.009;pitch=Math.max(-.65,Math.min(.55,pitch-(e.clientY-drag[1])*.006));drag=[e.clientX,e.clientY];dirty=true};c.onpointerup=c.onpointercancel=()=>drag=null;c.addEventListener('webglcontextlost',e=>{e.preventDefault();useFallback();dirty=true},{once:true})}function useFallback(){if(!gl)return;let old=c;c=old.cloneNode(false);old.replaceWith(c);gl=null;gpu=null;lastMeshKey='';try{ctx=c.getContext('2d')}catch(e){ctx=null}bindCanvas();dirty=true;if(!ctx)window.meluneRenderState='failed'}bindCanvas();let joy=$('joy'),knob=$('knob');function joyMove(e){let r=joy.getBoundingClientRect(),dx=e.clientX-r.left-r.width/2,dy=e.clientY-r.top-r.height/2,len=Math.max(40,Math.hypot(dx,dy));jx=dx/len;jy=dy/len;knob.style.transform=`translate(${jx*35}px,${jy*35}px)`}joy.onpointerdown=e=>{joy.setPointerCapture(e.pointerId);joyMove(e)};joy.onpointermove=e=>{if(joy.hasPointerCapture(e.pointerId))joyMove(e)};joy.onpointerup=joy.onpointercancel=()=>{jx=jy=0;knob.style.transform=''};$('light').onclick=()=>{if(guestMode)return;lights=!lights;$('light').textContent=lights?'Lights on':'Lights off';dirty=true};$('win').onclick=()=>{if(guestMode)return;windowOpen=!windowOpen;$('win').textContent=windowOpen?'Window open':'Window closed';dirty=true};$('room').onclick=()=>{if(guestMode)return;personalLayouts[chromatic?1:0]=currentLayout();let next=chromatic?0:1;applyLayout(personalLayouts[next]||{theme:next,couchX:-2.55,couchZ:-.45,lights:true,windowOpen:false})};$('sit').onclick=()=>{sitting=!sitting;moving=false;$('couch').textContent='Move couch';if(sitting){x=couchX;z=couchZ;yaw=Math.PI/2;pitch=0}else{x=couchX+1;z=couchZ;if(!valid(x,z)){x=0;z=3.1}}$('sit').textContent=sitting?'Stand':'Sit';dirty=true};$('couch').onclick=()=>{if(sitting||guestMode)return;moving=!moving;$('couch').textContent=moving?'Done moving':'Move couch';$('hint').textContent=moving?'Use joystick to move couch':'Drag to look around · use the circle to walk'};window.onresize=()=>dirty=true;document.addEventListener("visibilitychange",()=>{dirty=true;jx=jy=0});build();requestAnimationFrame(update);
++let drag=null;function bindCanvas(){c.onpointerdown=e=>{drag=[e.clientX,e.clientY];c.setPointerCapture(e.pointerId)};c.onpointermove=e=>{if(!drag)return;yaw+=(e.clientX-drag[0])*.009;pitch=Math.max(-.65,Math.min(.55,pitch-(e.clientY-drag[1])*.006));drag=[e.clientX,e.clientY];dirty=true};c.onpointerup=c.onpointercancel=()=>drag=null;c.addEventListener('webglcontextlost',e=>{e.preventDefault();useFallback();dirty=true},{once:true})}function useFallback(){if(!gl)return;let old=c;c=old.cloneNode(false);old.replaceWith(c);gl=null;gpu=null;lastMeshKey='';try{ctx=c.getContext('2d')}catch(e){ctx=null}bindCanvas();dirty=true;if(!ctx)window.meluneRenderState='failed'}bindCanvas();let joy=$('joy'),knob=$('knob');function joyMove(e){let r=joy.getBoundingClientRect(),dx=e.clientX-r.left-r.width/2,dy=e.clientY-r.top-r.height/2,len=Math.max(40,Math.hypot(dx,dy));jx=dx/len;jy=dy/len;knob.style.transform=`translate(${jx*35}px,${jy*35}px)`}joy.onpointerdown=e=>{joy.setPointerCapture(e.pointerId);joyMove(e)};joy.onpointermove=e=>{if(joy.hasPointerCapture(e.pointerId))joyMove(e)};joy.onpointerup=joy.onpointercancel=()=>{jx=jy=0;knob.style.transform=''};$('light').onclick=()=>{if(guestMode)return;lights=!lights;$('light').textContent=lights?'Lights on':'Lights off';dirty=true};$('win').onclick=()=>{if(guestMode)return;windowOpen=!windowOpen;$('win').textContent=windowOpen?'Window open':'Window closed';dirty=true};$('room').onclick=()=>{if(guestMode)return;personalLayouts[chromatic?1:0]=currentLayout();let next=chromatic?0:1;applyLayout(personalLayouts[next]||{theme:next,couchX:-2.55,couchZ:-.45,lights:true,windowOpen:false})};$('sit').onclick=()=>{sitting=!sitting;moving=false;$('couch').textContent='Move couch';if(sitting){x=couchX;z=couchZ;yaw=Math.PI/2;pitch=0}else{x=couchX+1;z=couchZ;if(!valid(x,z)){x=0;z=3.1}}$('sit').textContent=sitting?'Stand':'Sit';dirty=true};$('couch').onclick=()=>{if(sitting||guestMode)return;moving=!moving;$('couch').textContent=moving?'Done moving':'Move couch';$('hint').textContent=moving?'Use joystick to move couch':'Drag to look around · use the circle to walk'};window.onresize=()=>dirty=true;document.addEventListener("visibilitychange",()=>{dirty=true;jx=jy=0});// Android can defer animation frames while the loading panel covers the WebView.
++window.meluneStart = function () {
++    if (window.meluneRenderState !== 'loading') return window.meluneRenderState;
++    if (!c.clientWidth || !c.clientHeight) return 'loading';
++    try {
++        render(performance.now());
++        if (window.meluneRenderState === 'loading' && ctx) render(performance.now());
++        dirty = window.meluneRenderState !== 'ready';
++    } catch (error) {
++        console.error(error);
++        window.meluneRenderState = 'failed';
++    }
++    return window.meluneRenderState;
++};
++build();
++window.meluneStart();
++requestAnimationFrame(update);
+ </script></body></html>
+diff --git a/app/src/main/java/com/opentune/ui/resonance/Resonance.kt b/app/src/main/java/com/opentune/ui/resonance/Resonance.kt
+index e936f5b..550e902 100644
+--- a/app/src/main/java/com/opentune/ui/resonance/Resonance.kt
++++ b/app/src/main/java/com/opentune/ui/resonance/Resonance.kt
+@@ -130,22 +130,36 @@ private fun loadLayouts(c:Context):JSONArray=JSONArray().apply{val p=c.getShared
+     }
+     DisposableEffect(web,lifecycle){val w=web;val observer=androidx.lifecycle.LifecycleEventObserver{_,event->when(event){androidx.lifecycle.Lifecycle.Event.ON_PAUSE->{w?.onPause();if(latestShared)Together.sendSpace(SpacePose(0f,0f,0f,active=false))};androidx.lifecycle.Lifecycle.Event.ON_RESUME->w?.onResume();else->Unit}};lifecycle.addObserver(observer);onDispose{lifecycle.removeObserver(observer);w?.stopLoading();w?.destroy()}}
+     DisposableEffect(shared,roomKey){onDispose{if(shared&&Together.room.value?.code?.raw==roomKey)Together.sendSpace(SpacePose(0f,0f,0f,active=false))}}
+-    // A completed navigation is not proof that the room actually rendered.
+-    LaunchedEffect(web,attempt){
+-        val w=web?:return@LaunchedEffect
+-        repeat(40){
+-            if(ready||failure!=null)return@LaunchedEffect
+-            w.evaluateJavascript("window.meluneRenderState || 'loading'"){raw->
+-                if(web===w){
+-                    when(raw){
+-                        "\"ready\""-> {ready=true;failure=null}
+-                        "\"failed\""-> failure="The room renderer could not start."
++    fun retryRoom() {
++        web = null
++        ready = false
++        failure = null
++        compatibility = true
++        attempt++
++    }
++    LaunchedEffect(web, attempt, lifecycle) {
++        val w = web ?: return@LaunchedEffect
++        val limit = if (compatibility) 40 else 16
++        var polls = 0
++        while (web === w && !ready && failure == null && polls < limit) {
++            if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) &&
++                w.width > 0 && w.height > 0) {
++                polls++
++                w.evaluateJavascript("window.meluneStart ? window.meluneStart() : 'loading'") { raw ->
++                    if (web === w && !ready && failure == null) {
++                        when (raw) {
++                            "\"ready\"" -> ready = true
++                            "\"failed\"" -> failure = "The room renderer could not start."
++                        }
+                     }
+                 }
+             }
+             delay(250)
+         }
+-        if(!ready&&failure==null)failure="The room did not finish loading."
++        if (web === w && !ready) {
++            if (!compatibility) retryRoom()
++            else if (failure == null) failure = "The room did not finish loading."
++        }
+     }
+     LaunchedEffect(web,ready,shared,roomKey){
+         val w=web?:return@LaunchedEffect;if(!ready)return@LaunchedEffect
+@@ -188,7 +202,8 @@ private fun loadLayouts(c:Context):JSONArray=JSONArray().apply{val p=c.getShared
+                     settings.cacheMode=android.webkit.WebSettings.LOAD_NO_CACHE
+                     webViewClient=object:WebViewClient(){
+                         override fun shouldOverrideUrlLoading(view:WebView,request:WebResourceRequest)=true
+-                        override fun shouldInterceptRequest(view:WebView,request:WebResourceRequest):WebResourceResponse =
++                        override fun shouldInterceptRequest(view:WebView,request:WebResourceRequest):WebResourceResponse? =
++                            if (request.isForMainFrame && request.url.scheme == "data") null else
+                             WebResourceResponse("text/plain","UTF-8",java.io.ByteArrayInputStream(ByteArray(0)))
+                         override fun onReceivedError(view:WebView,request:WebResourceRequest,error:WebResourceError){
+                             if(request.isForMainFrame&&web===view)failure="Room loading failed. Try compatibility mode."
+@@ -203,12 +218,13 @@ private fun loadLayouts(c:Context):JSONArray=JSONArray().apply{val p=c.getShared
+                     web=this
+                     // Entire document is bundled. No synthetic network origin or external asset requests.
+                     val html=ctx.assets.open("melune-spaces/room.html").bufferedReader().use{it.readText()}
+-                    loadDataWithBaseURL("about:blank",if(compatibility)html.replace("const forceCompatibility=false;","const forceCompatibility=true;") else html,"text/html","UTF-8",null)
++                    val page = if (compatibility) html.replace("const forceCompatibility=false;", "const forceCompatibility=true;") else html
++                    loadData(android.util.Base64.encodeToString(page.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP), "text/html", "base64")
+                 }},modifier=Modifier.fillMaxSize())
+             }
+             if(!ready||failure!=null)Column(Modifier.fillMaxSize().background(Color(0xFF12101B)).padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+-                if(failure==null){CircularProgressIndicator(color=Color(0xFFC8B5F4));Spacer(Modifier.height(16.dp));Text("Opening your space…",color=Color.White)}
+-                else {Text(failure.orEmpty(),color=Color.White);Spacer(Modifier.height(12.dp));Button(onClick={ready=false;failure=null;compatibility=true;web=null;attempt++}){Text("Retry in compatibility mode")}}
++                if(failure==null || !compatibility){CircularProgressIndicator(color=Color(0xFFC8B5F4));Spacer(Modifier.height(16.dp));Text(if (compatibility) "Opening in compatibility mode…" else "Opening your space…",color=Color.White)}
++                else {Text(failure.orEmpty(),color=Color.White);Spacer(Modifier.height(12.dp));Button(onClick={retryRoom()}){Text("Retry in compatibility mode")}}
+                 TextButton(onClick=onBack){Text("Back",color=Color(0xFFC8B5F4))}
+             }
+         }
+diff --git a/fastlane/metadata/android/en-US/changelogs/65.txt b/fastlane/metadata/android/en-US/changelogs/65.txt
+new file mode 100644
+index 0000000..2bfdff6
+--- /dev/null
++++ b/fastlane/metadata/android/en-US/changelogs/65.txt
+@@ -0,0 +1 @@
++Spaces startup fix. The bundled 3D room draws immediately, retries when the screen gets a size, and automatically switches to compatibility rendering if necessary.

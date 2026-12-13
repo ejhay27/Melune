@@ -16,3 +16,5 @@ Use 2.6.0, 2.7.0 or 3.0.0 with a different directory to include later stages. Me
 - 3.0.0 (64). After ten seconds of a catalog track, open Share and Show QR code. Scan on a second phone. Verify the track and timestamp. The link opens in the receiving app and does not transfer a queue or stop the first device.
 
 Test upgrades with a backed-up profile and the existing signing identity before any OTA publication. No production release has been made.
+
+- 3.0.1 (65). Open Spaces offline and confirm a visible room. Test cold start, pause and resume during launch, switch themes, sit, move and reload a saved layout. If the initial renderer stalls, the screen automatically starts the compatibility renderer after four seconds of visible loading. The preview workflow now builds 3.0.1.
