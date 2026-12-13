@@ -1,0 +1,605 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 693816b..a7567ea 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -20,8 +20,8 @@ android {
+         applicationId = "com.opentune"
+         minSdk = 26
+         targetSdk = 36
+-        versionCode = 66
+-        versionName = "3.1.0"
++        versionCode = 67
++        versionName = "4.0.0"
+         // This version's store changelog, shown as What's new when a release
+         // goes out before the app's own notes for it are written.
+         val changelog = rootProject.file("fastlane/metadata/android/en-US/changelogs/$versionCode.txt")
+diff --git a/app/src/main/java/com/opentune/ui/aura/AuraSettings.kt b/app/src/main/java/com/opentune/ui/aura/AuraSettings.kt
+index 50b574e..85d6cfa 100644
+--- a/app/src/main/java/com/opentune/ui/aura/AuraSettings.kt
++++ b/app/src/main/java/com/opentune/ui/aura/AuraSettings.kt
+@@ -46,8 +46,8 @@ internal object Aura {
+     LazyColumn(Modifier.fillMaxSize(),contentPadding=content){item{PageHeader("Aura",onBack=onBack)};item{Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+         Text("Motion & Pulse",style=MaterialTheme.typography.titleLarge)
+         Toggle("Cinematic Home",p.motion,{update{a->a.copy(motion=it)}})
+-        Toggle("Music-reactive effects",p.pulse,{update{a->a.copy(pulse=it)}},"Uses Melune's audio analysis, not the microphone.")
+-        Toggle("Pulse Edge",p.edge,{update{a->a.copy(edge=it)}},"Thin audio-reactive trails along the sides of Home.")
++        Toggle("Music-reactive effects",p.pulse,{update{a->a.copy(pulse=it)}},"Follows 12 frequency bands in the playing song. No microphone needed.")
++        Toggle("Pulse Edge",p.edge,{update{a->a.copy(edge=it)}},"Bass, melody and treble shape the light along Home’s edges.")
+         if(p.edge){Text("Edge intensity: ${p.edgeIntensity}%");Slider(p.edgeIntensity.toFloat(),{update{a->a.copy(edgeIntensity=it.toInt())}},valueRange=0f..100f)
+             Choices("Line thickness",listOf("1 dp","2 dp"),"${p.edgeWidth} dp"){update{a->a.copy(edgeWidth=if(it=="2 dp")2 else 1)}}
+             Choices("Edge colors",listOf("Mood + artwork","Artwork only"),p.edgePalette){update{a->a.copy(edgePalette=it)}}}
+diff --git a/app/src/main/java/com/opentune/ui/aura/AuraVisuals.kt b/app/src/main/java/com/opentune/ui/aura/AuraVisuals.kt
+index 84f4e38..7139683 100644
+--- a/app/src/main/java/com/opentune/ui/aura/AuraVisuals.kt
++++ b/app/src/main/java/com/opentune/ui/aura/AuraVisuals.kt
+@@ -51,11 +51,14 @@ private class ComicShape(private val side:Int):Shape{override fun createOutline(
+     val trace = rememberTrace(vm, active && playing && prefs.pulse && !gaming)
+     Canvas(modifier) {
+         val sound = trace.value ?: return@Canvas
+-        val center = Offset(size.width * .5f, size.height)
+-        val radius = size.width.coerceAtLeast(1f) * (.48f + .12f * sound.beat)
++        val center = Offset(size.width * (.5f + .18f * (sound.melody - sound.bass)), size.height)
++        val radius = size.width.coerceAtLeast(1f) * (.42f + .24f * sound.bass + .12f * sound.kick)
+         val color = lerp(accent, secondary, sound.tone)
+         drawCircle(Brush.radialGradient(listOf(color.copy(alpha = .19f * sound.power),
+             Color.Transparent), center, radius), radius, center)
++        val focus = Offset(size.width * .78f, size.height * .18f)
++        drawCircle(Brush.radialGradient(listOf(secondary.copy(alpha = .14f * sound.air + .10f * sound.sparkle),
++            Color.Transparent), focus, radius), radius, focus)
+     }
+ }
+ 
+@@ -66,7 +69,9 @@ private class ComicShape(private val side:Int):Shape{override fun createOutline(
+     }
+ }
+ 
+-@Composable internal fun Orbit(vm:PlayerViewModel,modifier:Modifier=Modifier){val p by Aura.prefs.collectAsState();val playing by vm.isPlaying.collectAsState();val sounding by vm.isSounding.collectAsState();val song by vm.currentSong.collectAsState();val gaming by Aura.gaming.collectAsState();val room by com.opentune.data.together.Together.room.collectAsState();val ui by AppSettings.ui.collectAsState();val shown by AppOnScreen.shown.collectAsState();val changedAt by Aura.lastTrackChange.collectAsState();var elapsed by remember{mutableLongStateOf(Long.MAX_VALUE)};var expanded by remember{mutableStateOf(false)};LaunchedEffect(changedAt,p.seconds,shown){expanded=false;val at=changedAt;elapsed=if(at==null)Long.MAX_VALUE else (android.os.SystemClock.elapsedRealtime()-at).coerceAtLeast(0L);if(elapsed<p.seconds*1000L){delay(p.seconds*1000L-elapsed);elapsed=Long.MAX_VALUE}};val visible=shown&&AuraPolicy.visible(p.orbit,p.visibility,playing,room!=null,song!=null,elapsed,p.seconds,p.hideGames,gaming);val (accent,_)=songAccents();val (bg,ink)=Aura.colors(p.theme,accent)
++@Composable internal fun Orbit(vm:PlayerViewModel,modifier:Modifier=Modifier){val p by Aura.prefs.collectAsState();val playing by vm.isPlaying.collectAsState();val sounding by vm.isSounding.collectAsState();val song by vm.currentSong.collectAsState();val gaming by Aura.gaming.collectAsState();val room by com.opentune.data.together.Together.room.collectAsState();val ui by AppSettings.ui.collectAsState();val shown by AppOnScreen.shown.collectAsState();val changedAt by Aura.lastTrackChange.collectAsState();var elapsed by remember{mutableLongStateOf(Long.MAX_VALUE)};var expanded by remember{mutableStateOf(false)};LaunchedEffect(changedAt,p.seconds,shown){expanded=false;val at=changedAt;elapsed=if(at==null)Long.MAX_VALUE else (android.os.SystemClock.elapsedRealtime()-at).coerceAtLeast(0L);if(elapsed<p.seconds*1000L){delay(p.seconds*1000L-elapsed);elapsed=Long.MAX_VALUE}};val visible=shown&&(expanded && song!=null && p.orbit && !gaming || AuraPolicy.visible(p.orbit,p.visibility,playing,room!=null,song!=null,elapsed,p.seconds,p.hideGames,gaming));val (accent,_)=songAccents();val (bg,ink)=Aura.colors(p.theme,accent)
++    var prism by remember { mutableStateOf(false) }
++    if (prism) Prism(vm) { prism = false }
+     val shape = RoundedCornerShape(if (expanded) 22.dp else when (p.shape) {
+         "Capsule" -> 32.dp
+         "Rounded" -> 15.dp
+@@ -105,6 +110,7 @@ private class ComicShape(private val side:Int):Shape{override fun createOutline(
+                         Icon(ImageVector.vectorResource(if (playing) AppIcons.Pause else AppIcons.PlayArrow), if (playing) "Pause" else "Play")
+                     }
+                     IconButton(onClick = vm::skipNext) { Icon(ImageVector.vectorResource(AppIcons.SkipNext), "Next", tint = ink) }
++                    IconButton(onClick = { prism = true }) { Icon(ImageVector.vectorResource(AppIcons.GraphicEq), "Open Prism", tint = ink) }
+                 }
+             }
+         }
+@@ -112,14 +118,15 @@ private class ComicShape(private val side:Int):Shape{override fun createOutline(
+ }
+ 
+ @Composable internal fun OrbitMeter(vm: PlayerViewModel, playing: Boolean, style: String, ink: Color, modifier: Modifier = Modifier) {
+-    val trace = rememberTrace(vm, playing)
++    val preferences by Aura.prefs.collectAsState()
++    val trace = rememberTrace(vm, playing && preferences.pulse)
+     Canvas(modifier) {
+-        val samples = trace.value?.values
++        val sound = trace.value
+         val center = size.height / 2
+-        val step = size.width / 11f
++        val step = size.width / 12f
+         val path = Path()
+-        for (i in 0..10) {
+-            val v = samples?.get(i * 2) ?: 0f
++        for (i in 0..11) {
++            val v = sound?.meter(i, style) ?: 0f
+             val x = (i + .5f) * step
+             val h = (center - 1.dp.toPx()) * v + .8.dp.toPx()
+             when (style) {
+@@ -147,12 +154,12 @@ private class ComicShape(private val side:Int):Shape{override fun createOutline(
+     val state = remember(vm, enabled, song?.videoId) { mutableStateOf<TraceFrame?>(null) }
+     if (enabled) {
+         DisposableEffect(vm) { AudioLevels.hold(); onDispose { AudioLevels.release() } }
+-        LaunchedEffect(state) {
++        LaunchedEffect(state, ui.performanceProfile) {
+             val trace = Trace()
+             while (true) {
+                 val at = com.opentune.playback.PlaybackRequests.soundingPosition?.invoke() ?: vm.positionMs()
+                 state.value = trace.read(at, AudioLevels.atSmooth(at))
+-                delay(33)
++                delay(if (ui.performanceProfile == PerformanceProfile.PERFORMANCE) 16L else 33L)
+             }
+         }
+     }
+diff --git a/app/src/main/java/com/opentune/ui/aura/OrbitOverlayView.kt b/app/src/main/java/com/opentune/ui/aura/OrbitOverlayView.kt
+index 9746f13..0ab781e 100644
+--- a/app/src/main/java/com/opentune/ui/aura/OrbitOverlayView.kt
++++ b/app/src/main/java/com/opentune/ui/aura/OrbitOverlayView.kt
+@@ -16,13 +16,13 @@ internal class OrbitOverlayView(context:Context,private val vm:PlayerViewModel,p
+     private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{color=ink;strokeCap=Paint.Cap.ROUND}
+     private val trace = Trace()
+     private val path=Path();private val d=resources.displayMetrics.density
+-    override fun onDraw(canvas:Canvas){super.onDraw(canvas);val ui=AppSettings.ui.value;val live=vm.isSounding.value&&!ui.reduceAnimation&&!ui.liteMode&&ui.performanceProfile!=PerformanceProfile.BATTERY_SAVER
++    override fun onDraw(canvas:Canvas){super.onDraw(canvas);val ui=AppSettings.ui.value;val live=Aura.prefs.value.pulse&&vm.isSounding.value&&!ui.reduceAnimation&&!ui.liteMode&&ui.performanceProfile!=PerformanceProfile.BATTERY_SAVER
+         AudioLevels.setOverlayListening(live&&isAttachedToWindow)
+         val at = PlaybackRequests.soundingPosition?.invoke() ?: vm.positionMs()
+-        val samples = trace.read(at, if (live) AudioLevels.atSmooth(at) else null)?.values
++        val frame = trace.read(at, if (live) AudioLevels.atSmooth(at) else null)
+         val meterWidth = (48*d).coerceAtMost(width*.31f)
+         val x0 = width - meterWidth - 14*d
+-        val w = meterWidth / 11f
++        val w = meterWidth / 12f
+         val h = height * .5f
+         val song = vm.currentSong.value
+         fun line(value: String, y: Float, sp: Float, alpha: Int) {
+@@ -40,7 +40,7 @@ internal class OrbitOverlayView(context:Context,private val vm:PlayerViewModel,p
+         paint.alpha = 255
+         path.reset()
+         paint.strokeWidth = w * .54f
+-        for(i in 0..10){val v=samples?.get(i*2)?:0f;val x=x0+w*(i+.5f);val bar=h*(.08f+.92f*v);when(prefs.visual){
++        for(i in 0..11){val v=frame?.meter(i,prefs.visual)?:0f;val x=x0+w*(i+.5f);val bar=h*(.08f+.92f*v);when(prefs.visual){
+             "Particles"->canvas.drawCircle(x,height/2f,w*(.15f+.27f*v),paint)
+             "Pulse"->{val y=height/2f-bar*.43f;if(i==0)path.moveTo(x,y)else path.lineTo(x,y)}
+             "Spectrum"->canvas.drawLine(x,height/2f+h/2f,x,height/2f+h/2f-bar,paint)
+diff --git a/app/src/main/java/com/opentune/ui/aura/Prism.kt b/app/src/main/java/com/opentune/ui/aura/Prism.kt
+new file mode 100644
+index 0000000..67fe956
+--- /dev/null
++++ b/app/src/main/java/com/opentune/ui/aura/Prism.kt
+@@ -0,0 +1,109 @@
++package com.opentune.ui.aura
++
++import androidx.compose.foundation.Canvas
++import androidx.compose.foundation.background
++import androidx.compose.foundation.layout.*
++import androidx.compose.foundation.shape.CircleShape
++import androidx.compose.material3.*
++import androidx.compose.runtime.*
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.geometry.Offset
++import androidx.compose.ui.graphics.*
++import androidx.compose.ui.graphics.drawscope.Stroke
++import androidx.compose.ui.graphics.vector.ImageVector
++import androidx.compose.ui.res.vectorResource
++import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import androidx.compose.ui.window.Dialog
++import androidx.compose.ui.window.DialogProperties
++import com.opentune.ui.PlayerViewModel
++import com.opentune.ui.components.Artwork
++import com.opentune.ui.theme.AppIcons
++import com.opentune.ui.theme.songAccents
++import kotlin.math.*
++
++@Composable internal fun PrismButton(vm: PlayerViewModel) {
++    val song by vm.currentSong.collectAsState()
++    var open by remember { mutableStateOf(false) }
++    if (song != null) {
++        IconButton(onClick = { open = true }) {
++            Icon(ImageVector.vectorResource(AppIcons.GraphicEq), "Open Prism")
++        }
++        if (open) Prism(vm) { open = false }
++    } else LaunchedEffect(Unit) { open = false }
++}
++
++@Composable internal fun Prism(vm: PlayerViewModel, close: () -> Unit) {
++    val song by vm.currentSong.collectAsState()
++    val playing by vm.isPlaying.collectAsState()
++    val sounding by vm.isSounding.collectAsState()
++    val (a, b) = songAccents()
++    val preferences by Aura.prefs.collectAsState()
++    val trace = rememberTrace(vm, sounding && preferences.pulse)
++    val primary = lerp(a, Color.White, .24f)
++    val secondary = lerp(b, Color.White, .18f)
++    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
++        Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(
++            lerp(Color(0xFF080910), a, .19f), Color(0xFF090911), lerp(Color(0xFF080910), b, .11f)
++        ))).systemBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp),
++            horizontalAlignment = Alignment.CenterHorizontally) {
++            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
++                Text("PRISM", Modifier.weight(1f), color = primary, letterSpacing = 4.sp, style = MaterialTheme.typography.labelLarge)
++                IconButton(onClick = close) { Icon(ImageVector.vectorResource(AppIcons.Close), "Close Prism", tint = Color.White) }
++            }
++            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
++                Box(Modifier.aspectRatio(1f), contentAlignment = Alignment.Center) {
++                    Canvas(Modifier.fillMaxSize()) {
++                        val f = trace.value
++                        val r = size.minDimension * .5f
++                        if (r <= 0f) return@Canvas
++                        val drive = f?.kick ?: 0f
++                        val body = f?.bass ?: 0f
++                        val air = f?.sparkle ?: 0f
++                        val bloom = r * (.75f + .18f * body + .07f * drive)
++                        drawCircle(Brush.radialGradient(listOf(primary.copy(alpha = .22f + .25f * body),
++                            secondary.copy(alpha = .08f + .12f * drive), Color.Transparent), center, bloom), bloom)
++                        val spectrum = Brush.sweepGradient(listOf(primary, secondary, primary), center)
++                        drawCircle(spectrum, r * (.525f + drive * .045f), alpha = .45f, style = Stroke(1.dp.toPx()))
++                        // Mirror the logarithmic bands around the artwork. Bass is at
++                        // the bottom and the highest register meets above the cover.
++                        for (i in 0 until 120) {
++                            val angle = (PI / 2 + i * PI / 60).toFloat()
++                            val u = min(i, 120-i) * 11f / 60f
++                            val j = u.toInt().coerceIn(0, 11)
++                            val v = f?.bands?.let { it[j] + (it[min(j+1,11)] - it[j]) * (u-j) } ?: 0f
++                            val direction = Offset(cos(angle), sin(angle))
++                            val inner = .59f + .045f * body
++                            val outer = inner + .028f + .245f * sqrt(v) + .038f * drive
++                            val color = lerp(primary, secondary, u/11f)
++                            drawLine(color.copy(alpha = .32f + .64f * sqrt(v)),
++                                center + direction * (r * inner), center + direction * (r * outer),
++                                r * .014f, StrokeCap.Round)
++                            if (i % 3 == 0 && air > .025f) {
++                                drawCircle(color.copy(alpha = air * .8f), r * (.004f + air * .005f),
++                                    center + direction * (r * (.92f + .05f * air)))
++                            }
++                        }
++                    }
++                    Artwork(song?.thumbnailUrl, Modifier.fillMaxSize(.49f), CircleShape)
++                }
++            }
++            Text(song?.title ?: "Melune", style = MaterialTheme.typography.headlineSmall, color = Color.White,
++                maxLines = 1, overflow = TextOverflow.Ellipsis)
++            Text(song?.artist.orEmpty(), style = MaterialTheme.typography.bodyLarge, color = Color.White.copy(alpha = .68f),
++                maxLines = 1, overflow = TextOverflow.Ellipsis)
++            Row(Modifier.padding(vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(24.dp),
++                verticalAlignment = Alignment.CenterVertically) {
++                IconButton(onClick = vm::skipPrevious) { Icon(ImageVector.vectorResource(AppIcons.SkipPrevious), "Previous", tint = Color.White) }
++                FilledIconButton(onClick = vm::togglePlayPause, modifier = Modifier.size(60.dp),
++                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = primary, contentColor = Color.Black)) {
++                    Icon(ImageVector.vectorResource(if (playing) AppIcons.Pause else AppIcons.PlayArrow),
++                        if (playing) "Pause" else "Play", Modifier.size(30.dp))
++                }
++                IconButton(onClick = vm::skipNext) { Icon(ImageVector.vectorResource(AppIcons.SkipNext), "Next", tint = Color.White) }
++            }
++        }
++    }
++}
+diff --git a/app/src/main/java/com/opentune/ui/aura/PulseEdge.kt b/app/src/main/java/com/opentune/ui/aura/PulseEdge.kt
+index 4c81b2f..e73b3cf 100644
+--- a/app/src/main/java/com/opentune/ui/aura/PulseEdge.kt
++++ b/app/src/main/java/com/opentune/ui/aura/PulseEdge.kt
+@@ -38,16 +38,28 @@ internal fun edgeEnergy(pace:Float, level:Float, mid:Float, high:Float):Float =
+         val gradient = Brush.verticalGradient(listOf(Color.Transparent, tone, b, Color.Transparent),
+             startY = size.height * .22f, endY = size.height * .78f)
+         for (side in 0..1) {
++            fun x(inset: Float) = if (side == 0) inset else size.width - inset
++            val reach = (13f + 25f * sound.bass + 14f * sound.kick).dp.toPx()
++            val center = Offset(x(0f), size.height * .62f)
++            drawCircle(Brush.radialGradient(listOf(tone.copy(alpha = .32f * strength * sound.bass),
++                Color.Transparent), center, reach), reach, center)
+             val path = Path()
+-            for (i in 0..20) {
+-                val value = sound.values[if (side == 0) i else 20 - i]
+-                val inset = stroke + (1f + value * 6f * strength).dp.toPx()
+-                val x = if (side == 0) inset else size.width - inset
+-                val y = size.height * (.22f + .56f * i / 20f)
+-                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
++            var px = x(stroke)
++            var py = size.height * .22f
++            path.moveTo(px, py)
++            for (i in 0..11) {
++                val band = sound.bands[11-i]
++                val value = band * .78f + sound.values[20 - i*20/11] * .22f
++                val cx = x(stroke + (1.5f + value * 16f * strength).dp.toPx())
++                val cy = size.height * (.22f + .56f * (i+1) / 13f)
++                path.cubicTo(px, (py+cy)/2, cx, (py+cy)/2, cx, cy)
++                px = cx
++                py = cy
+             }
+-            drawPath(path, gradient, alpha = strength * (.42f * sound.power + .38f * sound.beat),
+-                style = Stroke(stroke, join = StrokeJoin.Round))
++            path.lineTo(x(stroke), size.height * .78f)
++            val luminosity = (.28f + .42f * sound.melody + .24f * sound.sparkle) * strength
++            drawPath(path, gradient, alpha = luminosity * .12f, style = Stroke(stroke * 4f))
++            drawPath(path, gradient, alpha = luminosity, style = Stroke(stroke, cap = StrokeCap.Round))
+         }
+     }
+ }
+diff --git a/app/src/main/java/com/opentune/ui/aura/Trace.kt b/app/src/main/java/com/opentune/ui/aura/Trace.kt
+index 2f55724..3b4da07 100644
+--- a/app/src/main/java/com/opentune/ui/aura/Trace.kt
++++ b/app/src/main/java/com/opentune/ui/aura/Trace.kt
+@@ -3,23 +3,43 @@ package com.opentune.ui.aura
+ import com.opentune.playback.AudioLevels
+ import kotlin.math.sqrt
+ 
+-internal class TraceFrame(val values: FloatArray, val power: Float, val beat: Float, val tone: Float)
++internal class TraceFrame(val values: FloatArray, val power: Float, val beat: Float, val tone: Float, val bands: FloatArray) {
++    val bass = maxOf(bands[0], bands[1], bands[2])
++    val melody = maxOf(bands[4], bands[5], bands[6], bands[7])
++    val air = maxOf(bands[9], bands[10], bands[11])
++    val kick = bands[12]
++    val sparkle = bands[13]
++    fun meter(i: Int, style: String): Float = when (style) {
++        "Spectrum", "Particles" -> bands[i]
++        "Pulse" -> values[i * 20 / 11]
++        else -> .72f * bands[i] + .28f * values[i * 20 / 11]
++    }
++}
+ 
+ internal class Trace {
+     private var last = -1L
+     private var power = 0f
+     private var beat = 0f
++    private val spectrum = FloatArray(14)
+     private val samples = FloatArray(21)
+ 
+     fun read(at: Long, l: AudioLevels.Level?): TraceFrame? {
+         if (l == null || at < last || at - last > 250) {
+             samples.fill(0f)
++            spectrum.fill(0f)
+             power = 0f
+             beat = 0f
+             last = -1L
+         }
+         if (l == null || !l.level.isFinite()) return null
+-        if (last < 0 || at - last >= 24) {
++        if (last < 0 || at - last >= 14) {
++            val fresh = AudioLevels.spectrumAt(at)
++            val dt = if (last < 0) 32f else (at - last).toFloat()
++            for (i in spectrum.indices) {
++                val target = fresh?.get(i) ?: 0f
++                val tau = if (target > spectrum[i]) 18f else if (i < 4) 145f else 86f
++                spectrum[i] += (target - spectrum[i]) * (1f - kotlin.math.exp(-dt / tau))
++            }
+             val rms = sqrt((l.level - .00316f).coerceAtLeast(0f) * 3f).coerceAtMost(1f)
+             val body = .23f * l.low + .54f * l.mid + .23f * l.high
+             val target = if (rms == 0f) 0f else (.62f * rms + .38f * body).coerceIn(0f, 1f)
+@@ -30,6 +50,6 @@ internal class Trace {
+             last = at
+         }
+         if (power < .004f && beat < .004f) return null
+-        return TraceFrame(samples.copyOf(), power, beat, (.5f + .5f * (l.mid - l.low)).coerceIn(0f, 1f))
++        return TraceFrame(samples.copyOf(), power, beat, (.5f + .5f * (l.mid - l.low)).coerceIn(0f, 1f), spectrum.copyOf())
+     }
+ }
+diff --git a/app/src/main/java/com/opentune/ui/components/SongMenu.kt b/app/src/main/java/com/opentune/ui/components/SongMenu.kt
+index 39286c0..4d2cc60 100644
+--- a/app/src/main/java/com/opentune/ui/components/SongMenu.kt
++++ b/app/src/main/java/com/opentune/ui/components/SongMenu.kt
+@@ -66,7 +66,6 @@ import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.text.style.TextOverflow
+ import androidx.compose.ui.unit.dp
+-import com.opentune.data.Ringtones
+ import com.opentune.data.download.DownloadState
+ import com.opentune.data.download.Downloads
+ import com.opentune.data.isYouTubeId
+@@ -153,7 +152,6 @@ fun SongMenuSheet(
+     // Files on this phone and songs on your server: no YouTube actions.
+     val local = !isYouTubeId(song.videoId)
+     var pickPlaylist by remember { mutableStateOf(false) }
+-    var ringtone by remember { mutableStateOf(false) }
+     var recommendationOptions by remember { mutableStateOf(false) }
+     var shareOptions by remember(song.videoId) { mutableStateOf(false) }
+     var qrAt by remember(song.videoId) { mutableStateOf<Long?>(null) }
+@@ -248,7 +246,7 @@ fun SongMenuSheet(
+                     close()
+                 }
+                 if (com.opentune.data.download.DownloadedCopy.canRedownloadLossless(download, com.opentune.data.download.DownloadedCopy.addonCanDownload())) {
+-                    MenuRow(ImageVector.vectorResource(AppIcons.HighQuality), "Download again in lossless") {
++                    MenuRow(ImageVector.vectorResource(AppIcons.HighQuality), "Upgrade quality") {
+                         if (Downloads.downloadAgainLossless(context, song.videoId))
+                             com.opentune.data.Pills.info(com.opentune.i18n.Tr.f("Looking for a lossless copy of {0}", song.title), context)
+                         close()
+@@ -282,12 +280,8 @@ fun SongMenuSheet(
+                 top?.invoke(this, close)
+                 tools?.invoke(this, close)
+             }
+-            if (download?.state == DownloadState.DONE || (local && Ringtones.canUse(song))) {
+-                MenuRow(ImageVector.vectorResource(AppIcons.NotificationsActive), "Set as ringtone") { ringtone = true }
+-            }
+             if(actions != null) MenuRow(ImageVector.vectorResource(AppIcons.VisibilityOff), if(recommendationOptions) "Hide recommendation options" else "Recommendation preferences") { recommendationOptions = !recommendationOptions }
+             if(recommendationOptions) {
+-            if (actions != null) MenuRow(ImageVector.vectorResource(AppIcons.ThumbDownOffAlt), "Not for me (dislike)") { close(); actions.dislike(song) }
+             // Only suggestions are affected: the song still plays when picked, and stays in playlists.
+             if (actions != null && !com.opentune.data.radio.Radio.isRadio(song.videoId)) {
+                 if (hidden.hidesSong(song.videoId)) {
+@@ -348,7 +342,6 @@ fun SongMenuSheet(
+             content = body,
+         )
+     }
+-    if (ringtone) RingtoneDialog(song, onDismiss = { ringtone = false; close() })
+     if (pickPlaylist) AddToPlaylistDialog(song, onDone = { pickPlaylist = false; close() }, onDismiss = { pickPlaylist = false })
+ }
+ 
+diff --git a/app/src/main/java/com/opentune/ui/home/HomeScreen.kt b/app/src/main/java/com/opentune/ui/home/HomeScreen.kt
+index 50685a2..600febc 100644
+--- a/app/src/main/java/com/opentune/ui/home/HomeScreen.kt
++++ b/app/src/main/java/com/opentune/ui/home/HomeScreen.kt
+@@ -182,7 +182,7 @@ fun HomeScreen(
+     }
+     // Podcasts turned off in Settings: YouTube Music's podcast rows are left off Home too (issue 65).
+     val ui by AppSettings.ui.collectAsState()
+-    val podcastsOn = ui.podcasts
++    val podcastsOn = false // Music-only Home, including profiles with the old toggle enabled.
+     val feed = remember(first, more, podcastsOn) {
+         val all = arrangeHomeShelves(withoutPodcasts(first + more, !podcastsOn))
+         all.copy(quickPicks = arrangeHomeShelves(withoutPodcasts(first, !podcastsOn)).quickPicks ?: all.quickPicks)
+@@ -388,6 +388,7 @@ fun HomeScreen(
+                 item(key="aura-header") { Row(Modifier.fillMaxWidth().padding(start=16.dp,end=16.dp,top=8.dp,bottom=8.dp),verticalAlignment=Alignment.CenterVertically) {
+                     Box(Modifier.weight(1f)) { if(player!=null&&!covered) com.opentune.ui.aura.Orbit(player) }
+                     val profile by com.opentune.data.circle.Circle.view.collectAsState()
++                    if (player != null && !covered) com.opentune.ui.aura.PrismButton(player)
+                     Box(Modifier.size(44.dp).clip(CircleShape).background(androidx.compose.ui.graphics.Color.Black.copy(alpha=.65f)).clickable(onClick=onOpenCircle),contentAlignment=Alignment.Center) {
+                         if(profile.photo.isNotBlank()) Artwork(profile.photo,Modifier.fillMaxSize(),CircleShape) else Icon(ImageVector.vectorResource(AppIcons.PersonOutline),"Profile")
+                     }
+@@ -724,7 +725,7 @@ private val QUICK_PICKS_COLUMNS = object : androidx.compose.foundation.pager.Pag
+ 
+ private const val MIXES_LINE ="Daily mixes from what you play, new each day"
+ private const val GENRE_MIXES_LINE = "What you play, sorted by genre, in a new order each day"
+-private const val DISCOVER_LINE = "Songs you haven't played, from the radios of your favourites in each genre"
++private const val DISCOVER_LINE = "Discover new music"
+ /** How many of the most played artists have their genre looked up. */
+ private const val GENRE_ARTISTS = 40
+ 
+diff --git a/app/src/main/java/com/opentune/ui/library/LibraryHome.kt b/app/src/main/java/com/opentune/ui/library/LibraryHome.kt
+index a6168ab..daf22d0 100644
+--- a/app/src/main/java/com/opentune/ui/library/LibraryHome.kt
++++ b/app/src/main/java/com/opentune/ui/library/LibraryHome.kt
+@@ -490,12 +490,9 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
+             val likedCovers = remember(liked) { liked.take(3).mapNotNull { it.thumbnailUrl?.takeIf(String::isNotBlank) } }
+             val downloadCovers = remember(finished) { finished.sortedByDescending { it.addedAt }.take(3).mapNotNull { it.song.thumbnailUrl?.takeIf(String::isNotBlank) } }
+             val others = listOf(
+-                LibraryShortcut(ImageVector.vectorResource(AppIcons.LibraryMusic), "On this phone", localCount?.takeIf { it > 0 }?.let(::songCount) ?: "Local files", nav.local),
+-                LibraryShortcut(ImageVector.vectorResource(AppIcons.History), "Replay", "Your top songs", nav.replay),
++                LibraryShortcut(ImageVector.vectorResource(AppIcons.LibraryMusic), "Local music", localCount?.takeIf { it > 0 }?.let(::songCount) ?: "Local files", nav.local),
+                 LibraryShortcut(ImageVector.vectorResource(AppIcons.Lyrics), "Verse", "Saved lyrics", nav.verse),
+-                LibraryShortcut(ImageVector.vectorResource(AppIcons.Groups), "Circle", "Friends", nav.profile),
+                 LibraryShortcut(ImageVector.vectorResource(AppIcons.Groups), "Jam", "Listen together", nav.together),
+-                LibraryShortcut(ImageVector.vectorResource(AppIcons.Home), "Spaces", "Your room", nav.spaces),
+             )
+             LibraryShortcuts(
+                 liked = LibraryShortcut(ImageVector.vectorResource(AppIcons.Favorite), "Liked Music", if (liked.isEmpty()) "Songs you like" else songCount(liked.size), nav.liked),
+diff --git a/app/src/main/java/com/opentune/ui/resonance/Resonance.kt b/app/src/main/java/com/opentune/ui/resonance/Resonance.kt
+index 550e902..f4f7629 100644
+--- a/app/src/main/java/com/opentune/ui/resonance/Resonance.kt
++++ b/app/src/main/java/com/opentune/ui/resonance/Resonance.kt
+@@ -191,7 +191,7 @@ private fun loadLayouts(c:Context):JSONArray=JSONArray().apply{val p=c.getShared
+     }
+     Column(Modifier.fillMaxSize().padding(content).background(Color(0xFF111019))){
+         Row(Modifier.fillMaxWidth().padding(8.dp),horizontalArrangement=Arrangement.SpaceBetween){TextButton(onClick={persistAndThen(onBack)}){Text("Back",color=Color(0xFFC8B5F4))};Text("Spaces",color=Color.White,modifier=Modifier.padding(top=12.dp));TextButton(onClick={persistAndThen(onJam)}){Text("Jam",color=Color(0xFFC8B5F4))}}
+-        Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),horizontalArrangement=Arrangement.SpaceBetween){Text(if(shared)"Shared Space" else "Personal Space",color=Color.White,modifier=Modifier.padding(top=12.dp));TextButton(onClick={persistAndThen{if(shared)shared=false else if(room?.phase==Together.Phase.Live)shared=true else onJam()}}){Text(if(shared)"Go solo" else "Join Jam space",color=Color(0xFFC8B5F4))}}
++        Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),horizontalArrangement=Arrangement.SpaceBetween){Text(if(shared)"Shared Space" else "Personal Space",color=Color.White,modifier=Modifier.padding(top=12.dp));TextButton(onClick={persistAndThen{if(shared)shared=false else if(room?.phase==Together.Phase.Live)shared=true else onJam()}}){Text(if(shared)"Go solo" else "Join Space",color=Color(0xFFC8B5F4))}}
+         Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().background(Color(0xFF12101B))){
+             key(attempt){
+                 AndroidView(factory={ctx->WebView(ctx).apply{
+diff --git a/app/src/main/java/com/opentune/ui/search/SearchScreen.kt b/app/src/main/java/com/opentune/ui/search/SearchScreen.kt
+index d901aae..9c38c4a 100644
+--- a/app/src/main/java/com/opentune/ui/search/SearchScreen.kt
++++ b/app/src/main/java/com/opentune/ui/search/SearchScreen.kt
+@@ -312,9 +312,9 @@ internal fun pastedLink(query: String): com.opentune.ui.LinkTarget? {
+ private fun OpenLinkRow(target: com.opentune.ui.LinkTarget, text: String, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+     val channel = com.opentune.data.ChannelLink.channelUrl(text)
+     val (title, detail) = when {
+-        channel != null -> "Open this channel" to channel.substringAfterLast('/')
++        channel != null -> "View artist" to channel.substringAfterLast('/')
+         target is com.opentune.ui.LinkTarget.Song -> "Play this song" to "From the link"
+-        target is com.opentune.ui.LinkTarget.Resolve || target is com.opentune.ui.LinkTarget.Browse -> "Open this page" to "A playlist, podcast, album or channel"
++        target is com.opentune.ui.LinkTarget.Resolve || target is com.opentune.ui.LinkTarget.Browse -> "Open this page" to "Songs, albums or playlists"
+         target is com.opentune.ui.LinkTarget.Elsewhere -> "Find this song" to "From another music service"
+         target is com.opentune.ui.LinkTarget.SpotifyImport -> "Bring this over from Spotify" to "Opens the import"
+         target is com.opentune.ui.LinkTarget.Together -> "Join this room" to "Listen together"
+diff --git a/app/src/main/java/com/opentune/ui/settings/SettingsScreen.kt b/app/src/main/java/com/opentune/ui/settings/SettingsScreen.kt
+index 823aef3..f0378d6 100644
+--- a/app/src/main/java/com/opentune/ui/settings/SettingsScreen.kt
++++ b/app/src/main/java/com/opentune/ui/settings/SettingsScreen.kt
+@@ -1851,10 +1851,6 @@ private fun settingsSections(
+                     ToggleRow("Daylist on Home", ui.homeDaylist, { v -> AppSettings.updateUi { it.copy(homeDaylist = v) } },
+                         summary = "A mix that changes through the day, near the top of Home", icon = ImageVector.vectorResource(AppIcons.Schedule))
+                 },
+-                Entry("Podcasts", "podcasts episodes shows tab dock home hide") {
+-                    ToggleRow("Podcasts", ui.podcasts, { v -> AppSettings.updateUi { it.copy(podcasts = v) } },
+-                        summary = "Podcast rows on Home", icon = ImageVector.vectorResource(AppIcons.Podcasts))
+-                },
+                 Entry("Wide-screen layout", "tablet foldable large screen landscape rail side navigation dock columns") {
+                     ToggleRow(
+                         "Wide-screen layout",
+diff --git a/core/src/main/java/com/opentune/playback/AudioLevels.kt b/core/src/main/java/com/opentune/playback/AudioLevels.kt
+index cc06ed2..c51297c 100644
+--- a/core/src/main/java/com/opentune/playback/AudioLevels.kt
++++ b/core/src/main/java/com/opentune/playback/AudioLevels.kt
+@@ -120,6 +120,9 @@ object AudioLevels {
+     /** How many slices back a hit is read against: five slices ≈ 115 ms of the band's own past — short enough that a quick second hit (a double kick, a fast repeat) is read against the quiet between the hits, not against the hit before it. */
+     private const val HIST = 5
+ 
++    // Reuse the existing FFT. One preallocated slice per timestamp, no
++    // arrays or objects allocated by the audio thread for visual effects.
++    private val spectra = Array(SLOTS) { FloatArray(BANDS + 2) }
+     private val starts = LongArray(SLOTS)
+     private val levels = FloatArray(SLOTS)
+     private val basses = FloatArray(SLOTS)
+@@ -432,6 +435,28 @@ object AudioLevels {
+         val high = (out[2] * sens).coerceIn(0f, 1f)
+ 
+         head = (head + 1) % SLOTS
++        val spectrum = spectra[head]
++        var attack = 0f
++        var shimmer = 0f
++        for (bin in 0 until BANDS) {
++            // Non-overlapping ranges; use the long FFT for low notes.
++            // Mean amplitude alone dilutes a narrow note in a wide treble bin.
++            val longWindow = haveBass && bin < 4
++            val n = if (longWindow) FFT_BASS else FFT_MAIN
++            val mags = if (longWindow) fftBass.mags else fftMain.mags
++            val first = kotlin.math.ceil(EDGES[bin] * n / rate).toInt()
++            val end = minOf(mags.size, kotlin.math.ceil(EDGES[bin + 1] * n / rate).toInt())
++            var peak = 0f
++            for (k in first until end) peak = maxOf(peak, mags[k])
++            val strength = sqrt(peak * 4f / n).coerceIn(0f, 1f)
++            val value = if (level < SILENCE_RMS || strength < .025f) 0f else
++                (strength * (1.2f + .35f * bandN[bin] + .6f * onsetEnv[bin])).coerceIn(0f, 1f)
++            spectrum[bin] = value
++            if (bin <= 2) attack = maxOf(attack, onsetEnv[bin] * value)
++            if (bin >= 9) shimmer = maxOf(shimmer, onsetEnv[bin] * value)
++        }
++        spectrum[12] = attack
++        spectrum[13] = shimmer
+         starts[head] = startUs
+         levels[head] = level
+         basses[head] = low
+@@ -517,6 +542,21 @@ object AudioLevels {
+         } else null
+     }
+ 
++    /** Most recent audible slice only. Never anticipate an upcoming hit. */
++    @Synchronized
++    fun spectrumAt(positionMs: Long): FloatArray? {
++        if (head < 0) return null
++        val us = positionMs * 1000L
++        var i = head
++        repeat(SLOTS) {
++            if (epochs[i] == epoch && starts[i] <= us) {
++                return if (us - starts[i] <= 150_000L) spectra[i].copyOf() else null
++            }
++            i = (i - 1 + SLOTS) % SLOTS
++        }
++        return null
++    }
++
+     /** The level at [positionMs], gliding between the slices either side of
+      * it, so a reader advancing with the song sees one continuous curve
+      * instead of a staircase of 21 ms steps. */
+diff --git a/core/src/test/java/com/opentune/playback/PrismTest.kt b/core/src/test/java/com/opentune/playback/PrismTest.kt
+new file mode 100644
+index 0000000..7559596
+--- /dev/null
++++ b/core/src/test/java/com/opentune/playback/PrismTest.kt
+@@ -0,0 +1,35 @@
++package com.opentune.playback
++
++import kotlin.math.PI
++import kotlin.math.sin
++import org.junit.Test
++
++class PrismTest {
++    @Test fun notePlacementAndTransport() {
++        AudioLevels.hold()
++        try {
++            for (rate in listOf(44100, 48000)) {
++                val tones = listOf(45, 75, 125, 215, 350, 590, 1000, 1550, 2700, 4600, 7700, 12600)
++                for ((index, hz) in tones.withIndex()) {
++                    AudioLevels.flush()
++                    AudioLevels.measure(0, rate * 2, 1, rate) { (.22 * sin(2 * PI * it * hz / rate)).toFloat() }
++                    val frame = checkNotNull(AudioLevels.spectrumAt(1750))
++                    check((0..11).maxBy { frame[it] } == index)
++                    check(AudioLevels.spectrumAt(2400) == null)
++                }
++            }
++            AudioLevels.flush()
++            check(AudioLevels.spectrumAt(0) == null)
++            AudioLevels.measure(0, 96000, 1, 48000) {
++                val t = 2 * PI * it / 48000
++                if (it < 48000) 0f else (.2 * (sin(t*75) + sin(t*1000) + sin(t*7700))).toFloat()
++            }
++            check(AudioLevels.spectrumAt(920)!!.all { it == 0f })
++            val mix = AudioLevels.spectrumAt(1500)!!
++            check(listOf(1, 6, 10).all { mix[it] > .04f })
++        } finally {
++            AudioLevels.release()
++            AudioLevels.flush()
++        }
++    }
++}
+diff --git a/fastlane/metadata/android/en-US/changelogs/67.txt b/fastlane/metadata/android/en-US/changelogs/67.txt
+new file mode 100644
+index 0000000..1a10c24
+--- /dev/null
++++ b/fastlane/metadata/android/en-US/changelogs/67.txt
+@@ -0,0 +1 @@
++Prism • Open the full-screen visualizer from Home or expanded Orbit. Twelve frequency bands drive artwork-colored light, curves and percussion highlights. Simplified Library, discovery and song menus.

@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: bash updates/prepare.sh 3.1.0 "$RUNNER_TEMP/preview"
+      - run: bash updates/prepare.sh 4.0.0 "$RUNNER_TEMP/preview"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -28,9 +28,9 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/preview/Melune-main"
           bash gradlew :app:assembleRelease -PuniversalOnly=true -PrequireTdlib=false --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/Melune-preview.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/Melune-4.0.0-preview.apk"
       - uses: actions/upload-artifact@v4
         with:
-          name: Melune-preview-test-only
-          path: Melune-preview.apk
+          name: Melune-4.0.0-preview-test-only
+          path: Melune-4.0.0-preview.apk
           retention-days: 7
