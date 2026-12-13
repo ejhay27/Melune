@@ -1,0 +1,745 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index a7567ea..722fba7 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -20,8 +20,8 @@ android {
+         applicationId = "com.opentune"
+         minSdk = 26
+         targetSdk = 36
+-        versionCode = 67
+-        versionName = "4.0.0"
++        versionCode = 68
++        versionName = "4.1.0"
+         // This version's store changelog, shown as What's new when a release
+         // goes out before the app's own notes for it are written.
+         val changelog = rootProject.file("fastlane/metadata/android/en-US/changelogs/$versionCode.txt")
+diff --git a/app/src/main/java/com/opentune/ui/AppRoot.kt b/app/src/main/java/com/opentune/ui/AppRoot.kt
+index acbb430..23ddaa0 100644
+--- a/app/src/main/java/com/opentune/ui/AppRoot.kt
++++ b/app/src/main/java/com/opentune/ui/AppRoot.kt
+@@ -131,6 +131,7 @@ private const val SEARCH_ROUTE = "search"
+ @Composable
+ fun AppRoot(vm: PlayerViewModel) {
+     com.opentune.ui.player.SystemBarHider(true, androidx.core.view.WindowInsetsCompat.Type.statusBars())
++    com.opentune.ui.aura.UpdateWelcome()
+     val nav = rememberNavController()
+     // Pages opened by a tap, each once however fast the taps come (see PageOpener).
+     val pages = remember(nav) { PageOpener({ nav.currentBackStackEntry?.id }, { nav.navigate(it) }) }
+diff --git a/app/src/main/java/com/opentune/ui/BottomChrome.kt b/app/src/main/java/com/opentune/ui/BottomChrome.kt
+index afe9e33..0a3c647 100644
+--- a/app/src/main/java/com/opentune/ui/BottomChrome.kt
++++ b/app/src/main/java/com/opentune/ui/BottomChrome.kt
+@@ -107,8 +107,8 @@ import androidx.compose.ui.res.vectorResource
+ import com.opentune.ui.theme.AppIcons
+ 
+ /** Room the chrome takes when shown, for content padding. */
+-val CHROME_TAB_HEIGHT = 64.dp
+-val CHROME_MINI_HEIGHT = 64.dp
++val CHROME_TAB_HEIGHT = 48.dp
++val CHROME_MINI_HEIGHT = 48.dp
+ 
+ /** Height of the one-row minimized dock, and of the capsule. */
+ private val MINI_ROW = 56.dp
+diff --git a/app/src/main/java/com/opentune/ui/MeluneNavigation.kt b/app/src/main/java/com/opentune/ui/MeluneNavigation.kt
+index 75b226f..0adbf38 100644
+--- a/app/src/main/java/com/opentune/ui/MeluneNavigation.kt
++++ b/app/src/main/java/com/opentune/ui/MeluneNavigation.kt
+@@ -38,7 +38,7 @@ internal val LocalUnifiedDock = staticCompositionLocalOf { false }
+ internal fun MeluneNavigation(tabs: List<ChromeTab>, selected: Int?, onSelect: (Int) -> Unit,
+                              mini: (@Composable (Modifier) -> Unit)?) {
+     val all = tabs + ChromeTab("Search", ImageVector.vectorResource(R.drawable.melune_nav_search))
+-    val shape = RoundedCornerShape(22.dp)
++    val shape = RoundedCornerShape(17.dp)
+     val colors = MaterialTheme.colorScheme
+     val seed = LocalArtworkSeed.current
+     val face by animateColorAsState(if (mini != null && seed != null) lerp(colors.surfaceContainerHigh, seed, .22f) else colors.surfaceContainerHigh, tween(500), label="unifiedDock")
+@@ -58,9 +58,9 @@ internal fun MeluneNavigation(tabs: List<ChromeTab>, selected: Int?, onSelect: (
+                 Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(16.dp))
+                     .selectable(selected = active, role = Role.Tab, onClick = { onSelect(index) }),
+                     horizontalAlignment = Alignment.CenterHorizontally,
+-                    verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
+-                    Icon(ImageVector.vectorResource(icon), null, Modifier.size(25.dp), tint = ink)
+-                    Text(com.opentune.ui.theme.tr(tab.label), fontSize = 13.sp, color = ink, maxLines = 1)
++                    verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically)) {
++                    Icon(ImageVector.vectorResource(icon), null, Modifier.size(20.dp), tint = ink)
++                    Text(com.opentune.ui.theme.tr(tab.label), fontSize = 11.sp, color = ink, maxLines = 1)
+                 }
+             }
+         }
+diff --git a/app/src/main/java/com/opentune/ui/aura/AuraSettings.kt b/app/src/main/java/com/opentune/ui/aura/AuraSettings.kt
+index 85d6cfa..2945514 100644
+--- a/app/src/main/java/com/opentune/ui/aura/AuraSettings.kt
++++ b/app/src/main/java/com/opentune/ui/aura/AuraSettings.kt
+@@ -24,12 +24,12 @@ import kotlinx.coroutines.flow.asStateFlow
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.withContext
+ 
+-internal data class AuraPrefs(val motion:Boolean=true,val pulse:Boolean=true,val orbit:Boolean=true,val visibility:String="Track changes",val seconds:Int=4,val hideGames:Boolean=true,val external:Boolean=false,val theme:String="Lavender",val shape:String="Capsule",val width:Int=65,val position:String="Center",val visual:String="Waveform",val glow:Boolean=true,val artwork:Boolean=true,val gameSense:Boolean=false,val games:Set<String> = emptySet(),val playlist:String="",val gameEq:Boolean=true,val restore:Boolean=true,val volume:Int=40,val edge:Boolean=true,val edgeIntensity:Int=65,val edgeWidth:Int=1,val edgePalette:String="Mood + artwork")
++internal data class AuraPrefs(val motion:Boolean=true,val pulse:Boolean=true,val orbit:Boolean=true,val visibility:String="Track changes",val seconds:Int=4,val hideGames:Boolean=true,val external:Boolean=false,val theme:String="Lavender",val shape:String="Capsule",val width:Int=65,val position:String="Center",val visual:String="Waveform",val glow:Boolean=true,val artwork:Boolean=true,val gameSense:Boolean=false,val games:Set<String> = emptySet(),val playlist:String="",val gameEq:Boolean=true,val restore:Boolean=true,val volume:Int=40,val edge:Boolean=true,val edgeIntensity:Int=65,val edgeWidth:Int=1,val edgePalette:String="Mood + artwork",val party:Boolean=true)
+ internal object Aura {
+     private val state=MutableStateFlow(AuraPrefs())
+     val prefs=state.asStateFlow()
+-    @Synchronized fun load(c:Context){val p=c.getSharedPreferences("melune_aura",0);state.value=AuraPrefs(p.getBoolean("motion",true),p.getBoolean("pulse",true),p.getBoolean("orbit",true),p.getString("visibility","Track changes")?:"Track changes",p.getInt("seconds",4).coerceIn(2,10),p.getBoolean("hideGames",true),p.getBoolean("external",false),p.getString("theme","Lavender")?:"Lavender",p.getString("shape","Capsule")?:"Capsule",p.getInt("width",65).coerceIn(35,95),p.getString("position","Center")?:"Center",p.getString("visual","Waveform")?:"Waveform",p.getBoolean("glow",true),p.getBoolean("artwork",true),p.getBoolean("gameSense",false),p.getStringSet("games",emptySet())?.toSet().orEmpty(),p.getString("playlist","")?:"",p.getBoolean("gameEq",true),p.getBoolean("restore",true),p.getInt("volume",40).coerceIn(0,100),p.getBoolean("edge",true),p.getInt("edgeIntensity",65).coerceIn(0,100),p.getInt("edgeWidth",1).coerceIn(1,2),p.getString("edgePalette","Mood + artwork")?:"Mood + artwork")}
+-    @Synchronized fun edit(c:Context, change:(AuraPrefs)->AuraPrefs){val v=change(state.value);state.value=v;c.getSharedPreferences("melune_aura",0).edit().putBoolean("motion",v.motion).putBoolean("pulse",v.pulse).putBoolean("orbit",v.orbit).putString("visibility",v.visibility).putInt("seconds",v.seconds).putBoolean("hideGames",v.hideGames).putBoolean("external",v.external).putString("theme",v.theme).putString("shape",v.shape).putInt("width",v.width).putString("position",v.position).putString("visual",v.visual).putBoolean("glow",v.glow).putBoolean("artwork",v.artwork).putBoolean("gameSense",v.gameSense).putStringSet("games",v.games).putString("playlist",v.playlist).putBoolean("gameEq",v.gameEq).putBoolean("restore",v.restore).putInt("volume",v.volume).putBoolean("edge",v.edge).putInt("edgeIntensity",v.edgeIntensity).putInt("edgeWidth",v.edgeWidth).putString("edgePalette",v.edgePalette).apply()}
++    @Synchronized fun load(c:Context){val p=c.getSharedPreferences("melune_aura",0);state.value=AuraPrefs(p.getBoolean("motion",true),p.getBoolean("pulse",true),p.getBoolean("orbit",true),p.getString("visibility","Track changes")?:"Track changes",p.getInt("seconds",4).coerceIn(2,10),p.getBoolean("hideGames",true),p.getBoolean("external",false),p.getString("theme","Lavender")?:"Lavender",p.getString("shape","Capsule")?:"Capsule",p.getInt("width",65).coerceIn(35,95),p.getString("position","Center")?:"Center",p.getString("visual","Waveform")?:"Waveform",p.getBoolean("glow",true),p.getBoolean("artwork",true),p.getBoolean("gameSense",false),p.getStringSet("games",emptySet())?.toSet().orEmpty(),p.getString("playlist","")?:"",p.getBoolean("gameEq",true),p.getBoolean("restore",true),p.getInt("volume",40).coerceIn(0,100),p.getBoolean("edge",true),p.getInt("edgeIntensity",65).coerceIn(0,100),p.getInt("edgeWidth",1).coerceIn(1,2),p.getString("edgePalette","Mood + artwork")?:"Mood + artwork",p.getBoolean("party",true))}
++    @Synchronized fun edit(c:Context, change:(AuraPrefs)->AuraPrefs){val v=change(state.value);state.value=v;c.getSharedPreferences("melune_aura",0).edit().putBoolean("motion",v.motion).putBoolean("pulse",v.pulse).putBoolean("orbit",v.orbit).putString("visibility",v.visibility).putInt("seconds",v.seconds).putBoolean("hideGames",v.hideGames).putBoolean("external",v.external).putString("theme",v.theme).putString("shape",v.shape).putInt("width",v.width).putString("position",v.position).putString("visual",v.visual).putBoolean("glow",v.glow).putBoolean("artwork",v.artwork).putBoolean("gameSense",v.gameSense).putStringSet("games",v.games).putString("playlist",v.playlist).putBoolean("gameEq",v.gameEq).putBoolean("restore",v.restore).putInt("volume",v.volume).putBoolean("edge",v.edge).putInt("edgeIntensity",v.edgeIntensity).putInt("edgeWidth",v.edgeWidth).putString("edgePalette",v.edgePalette).putBoolean("party",v.party).apply()}
+     val gaming=MutableStateFlow(false)
+     val lastTrackChange=MutableStateFlow<Long?>(null)
+     fun hasUsage(c:Context):Boolean=runCatching{(c.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager).checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS,Process.myUid(),c.packageName)==AppOpsManager.MODE_ALLOWED}.getOrDefault(false)
+@@ -48,6 +48,7 @@ internal object Aura {
+         Toggle("Cinematic Home",p.motion,{update{a->a.copy(motion=it)}})
+         Toggle("Music-reactive effects",p.pulse,{update{a->a.copy(pulse=it)}},"Follows 12 frequency bands in the playing song. No microphone needed.")
+         Toggle("Pulse Edge",p.edge,{update{a->a.copy(edge=it)}},"Bass, melody and treble shape the light along Home’s edges.")
++        if(p.edge) Toggle("Party lights",p.party,{update{a->a.copy(party=it)}},"Moving ribbons and album colors along both sides of Home.")
+         if(p.edge){Text("Edge intensity: ${p.edgeIntensity}%");Slider(p.edgeIntensity.toFloat(),{update{a->a.copy(edgeIntensity=it.toInt())}},valueRange=0f..100f)
+             Choices("Line thickness",listOf("1 dp","2 dp"),"${p.edgeWidth} dp"){update{a->a.copy(edgeWidth=if(it=="2 dp")2 else 1)}}
+             Choices("Edge colors",listOf("Mood + artwork","Artwork only"),p.edgePalette){update{a->a.copy(edgePalette=it)}}}
+diff --git a/app/src/main/java/com/opentune/ui/aura/Prism.kt b/app/src/main/java/com/opentune/ui/aura/Prism.kt
+index 67fe956..10f3bd6 100644
+--- a/app/src/main/java/com/opentune/ui/aura/Prism.kt
++++ b/app/src/main/java/com/opentune/ui/aura/Prism.kt
+@@ -44,10 +44,23 @@ import kotlin.math.*
+     val trace = rememberTrace(vm, sounding && preferences.pulse)
+     val primary = lerp(a, Color.White, .24f)
+     val secondary = lerp(b, Color.White, .18f)
+-    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
++    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
++        val view = androidx.compose.ui.platform.LocalView.current
++        DisposableEffect(view) {
++            val window = (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
++            val bars = androidx.core.view.WindowInsetsCompat.Type.systemBars()
++            val controller = window?.let {
++                it.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
++                it.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
++                androidx.core.view.WindowCompat.getInsetsController(it, view)
++            }
++            controller?.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
++            controller?.hide(bars)
++            onDispose { controller?.show(bars) }
++        }
+         Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(
+             lerp(Color(0xFF080910), a, .19f), Color(0xFF090911), lerp(Color(0xFF080910), b, .11f)
+-        ))).systemBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp),
++        ))).displayCutoutPadding().padding(horizontal = 12.dp, vertical = 8.dp),
+             horizontalAlignment = Alignment.CenterHorizontally) {
+             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                 Text("PRISM", Modifier.weight(1f), color = primary, letterSpacing = 4.sp, style = MaterialTheme.typography.labelLarge)
+diff --git a/app/src/main/java/com/opentune/ui/aura/PulseEdge.kt b/app/src/main/java/com/opentune/ui/aura/PulseEdge.kt
+index e73b3cf..7a1bcdb 100644
+--- a/app/src/main/java/com/opentune/ui/aura/PulseEdge.kt
++++ b/app/src/main/java/com/opentune/ui/aura/PulseEdge.kt
+@@ -29,14 +29,24 @@ internal fun edgeEnergy(pace:Float, level:Float, mid:Float, high:Float):Float =
+     val song by vm.currentSong.collectAsState();val (a,b)=songAccents()
+     val enabled=prefs.edge&&prefs.pulse&&prefs.edgeIntensity>0&&playing&&foreground&&!gaming&&!ui.reduceAnimation&&!ui.liteMode&&ui.performanceProfile!=PerformanceProfile.BATTERY_SAVER
+     val trace = rememberTrace(vm, enabled)
++    val clock = remember { mutableFloatStateOf(0f) }
++    LaunchedEffect(enabled, prefs.party, song?.videoId) {
++        if (enabled && prefs.party) while (true) {
++            clock.floatValue = (vm.positionMs() % 12000L) * (6.2831853f / 12000f)
++            delay(33)
++        } else clock.floatValue = 0f
++    }
+     Canvas(modifier) {
+-        val sound = trace.value ?: return@Canvas
++        // Keep an ambient light when hardware output bypasses the PCM tap.
++        // Only real analyzer frames can drive hits and frequency response.
++        val sound = trace.value ?: if (prefs.party) TraceFrame(FloatArray(21), 0f, 0f, .5f, FloatArray(14)) else return@Canvas
++        val phase = clock.floatValue
+         if (size.height < 2 || size.width < 2) return@Canvas
+         val strength = prefs.edgeIntensity / 100f
+-        val stroke = prefs.edgeWidth.dp.toPx()
+-        val tone = if (prefs.edgePalette == "Artwork only") a else lerp(a, b, sound.tone)
+-        val gradient = Brush.verticalGradient(listOf(Color.Transparent, tone, b, Color.Transparent),
+-            startY = size.height * .22f, endY = size.height * .78f)
++        val stroke = (prefs.edgeWidth.toFloat() + (if (prefs.party) .65f else 0f)).dp.toPx()
++        val tone = lerp(if (prefs.edgePalette == "Artwork only") a else lerp(a,b,sound.tone), Color.White, .28f)
++        val gradient = Brush.verticalGradient(listOf(Color.Transparent, tone, lerp(b, Color.White, .32f), tone, Color.Transparent),
++            startY = size.height * .09f, endY = size.height * .88f)
+         for (side in 0..1) {
+             fun x(inset: Float) = if (side == 0) inset else size.width - inset
+             val reach = (13f + 25f * sound.bass + 14f * sound.kick).dp.toPx()
+@@ -45,19 +55,27 @@ internal fun edgeEnergy(pace:Float, level:Float, mid:Float, high:Float):Float =
+                 Color.Transparent), center, reach), reach, center)
+             val path = Path()
+             var px = x(stroke)
+-            var py = size.height * .22f
++            var py = size.height * .09f
+             path.moveTo(px, py)
+             for (i in 0..11) {
+                 val band = sound.bands[11-i]
+                 val value = band * .78f + sound.values[20 - i*20/11] * .22f
+-                val cx = x(stroke + (1.5f + value * 16f * strength).dp.toPx())
+-                val cy = size.height * (.22f + .56f * (i+1) / 13f)
++                val flow = if (prefs.party) (1f + sin(phase * 3 + i * .78f + side * 2f)) * (3f + sound.melody * 6f) else 0f
++                val cx = x(stroke + (2f + (flow + value * 18f) * strength).dp.toPx())
++                val cy = size.height * (.09f + .79f * (i+1) / 13f)
+                 path.cubicTo(px, (py+cy)/2, cx, (py+cy)/2, cx, cy)
+                 px = cx
+                 py = cy
+             }
+-            path.lineTo(x(stroke), size.height * .78f)
+-            val luminosity = (.28f + .42f * sound.melody + .24f * sound.sparkle) * strength
++            path.lineTo(x(stroke), size.height * .88f)
++            val luminosity = (.76f + .24f * sound.melody + .28f * sound.sparkle).coerceAtMost(1f) * strength
++            if (prefs.party) {
++                val drift = (sin(phase * 2f + side * 3.14f) + 1f) * .29f + .18f
++                val point = Offset(x(stroke), size.height * drift)
++                val radius = (52f + 54f * sound.bass + 38f * sound.kick).dp.toPx()
++                drawCircle(Brush.radialGradient(listOf(tone.copy(alpha = strength * (.33f + .31f * sound.kick)), Color.Transparent), point, radius), radius, point)
++                drawPath(path, gradient, alpha = .22f * luminosity, style = Stroke(stroke * 8f))
++            }
+             drawPath(path, gradient, alpha = luminosity * .12f, style = Stroke(stroke * 4f))
+             drawPath(path, gradient, alpha = luminosity, style = Stroke(stroke, cap = StrokeCap.Round))
+         }
+diff --git a/app/src/main/java/com/opentune/ui/aura/UpdateWelcome.kt b/app/src/main/java/com/opentune/ui/aura/UpdateWelcome.kt
+new file mode 100644
+index 0000000..8d9eb86
+--- /dev/null
++++ b/app/src/main/java/com/opentune/ui/aura/UpdateWelcome.kt
+@@ -0,0 +1,46 @@
++package com.opentune.ui.aura
++
++import androidx.compose.foundation.background
++import androidx.compose.foundation.layout.*
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material3.*
++import androidx.compose.runtime.*
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.graphics.Brush
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import androidx.compose.ui.window.Dialog
++import androidx.compose.ui.window.DialogProperties
++
++@Composable internal fun UpdateWelcome() {
++    val context = LocalContext.current
++    val store = remember { context.getSharedPreferences("melune_release_notes", 0) }
++    var visible by remember { mutableStateOf(store.getInt("seen", 0) < 68) }
++    if (!visible) return
++    val finish = { store.edit().putInt("seen", 68).apply(); visible = false }
++    Dialog(onDismissRequest = finish, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
++        Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF29213F), Color(0xFF101016))))
++            .safeDrawingPadding().padding(26.dp)) {
++            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
++                Text("MELUNE   /   4.1", letterSpacing = 3.sp, color = Color(0xFFA0F0E3))
++                Text("In this update", color = Color.White, style = MaterialTheme.typography.headlineLarge)
++                listOf(
++                    "New in 4.0 · Prism" to "Tap the equalizer on Home during playback to see 12 bands of sound light up around the cover.",
++                    "New in 4.1 · Party lights" to "Moving light follows your music along both edges. Adjust it in Appearance → Aura.",
++                    "More music to explore" to "Home favors recent genres and brings forward songs you haven’t played. Tap a cover for its title and artist.",
++                    "Find friends" to "Set a permanent Circle username. Choose whether others can find you. Sharing your current song is optional.",
++                    "Fixes" to "A smaller player shows progress in a single line. Prism fills the screen and Sound modes scroll."
++                ).forEach { (title, detail) ->
++                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
++                        Text(title, style = MaterialTheme.typography.titleMedium, color = Color.White)
++                        Text(detail, style = MaterialTheme.typography.bodyMedium, color = Color(0xFFD1CADF))
++                    }
++                }
++            }
++            Button(onClick = finish, modifier = Modifier.padding(top = 16.dp).fillMaxWidth().height(52.dp)) { Text("Go to Home") }
++        }
++    }
++}
+diff --git a/app/src/main/java/com/opentune/ui/circle/CircleScreen.kt b/app/src/main/java/com/opentune/ui/circle/CircleScreen.kt
+index 0cbd81e..bbd4bf0 100644
+--- a/app/src/main/java/com/opentune/ui/circle/CircleScreen.kt
++++ b/app/src/main/java/com/opentune/ui/circle/CircleScreen.kt
+@@ -58,6 +58,10 @@ fun CircleScreen(content: PaddingValues, actions: com.opentune.ui.browse.SongAct
+     val stats = remember(history) { history.distinctBy { it.videoId }.size to history.sumOf { it.listenedMs } / 3600000 }
+     var edit by remember { mutableStateOf(false) }
+     var qr by remember { mutableStateOf(false) }
++    val playingNote by Circle.note.collectAsState()
++    var choose by remember { mutableStateOf(false) }
++    var find by remember { mutableStateOf(false) }
++    if (choose) ChooseUsername { choose = false }
+     var scan by remember { mutableStateOf(false) }
+     var privacy by remember { mutableStateOf(false) }
+     var requests by remember { mutableStateOf(false) }
+@@ -65,6 +69,7 @@ fun CircleScreen(content: PaddingValues, actions: com.opentune.ui.browse.SongAct
+     var selected by remember { mutableStateOf<Circle.Contact?>(null) }
+     LaunchedEffect(Unit) { Circle.open(); Circle.refresh() }
+     BackHandler(enabled=selected!=null || friends || requests){if(selected!=null)selected=null else {friends=false;requests=false}}
++    if (find) FindUsername({ find = false }, { find = false; scan = true })
+     if (scan) QrScannerDialog(onDismiss = { scan=false }, prompt = "Scan a friend's Melune Circle QR") { scan=false; Circle.scan(it) }
+     if (edit) {
+         var name by remember { mutableStateOf(profile.name) }
+@@ -89,6 +94,14 @@ fun CircleScreen(content: PaddingValues, actions: com.opentune.ui.browse.SongAct
+         }},confirmButton={TextButton(onClick={qr=false}){Text("Close")}})
+     }
+     if(privacy) AlertDialog(onDismissRequest={privacy=false},title={Text("Privacy")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
++        Row(verticalAlignment = Alignment.CenterVertically) {
++            Text("Private account", Modifier.weight(1f))
++            Switch(checked = !profile.discoverable, onCheckedChange = { Circle.searchable(!it) },
++                enabled = profile.handle.isNotBlank())
++        }
++        Text(if (profile.handle.isBlank()) "Choose a username before enabling search."
++            else "Private accounts accept QR invitations only. Turning privacy off publishes your display name, username and public key to public relays. Relays may keep old listings. Requests still need your approval.",
++            style = MaterialTheme.typography.bodySmall)
+         Row(verticalAlignment=Alignment.CenterVertically){Text("Share listening activity with friends",Modifier.weight(1f));Switch(profile.sharing,{Circle.shareActivity(it)})}
+         Row(verticalAlignment=Alignment.CenterVertically){Text("Share photo, theme and listening statistics",Modifier.weight(1f));Switch(profile.shareProfile,{Circle.shareProfile(it)})}
+         Text("Only approved friends can receive your shared song. Circle connects while Melune is open. Public relays may see routing metadata.",style=MaterialTheme.typography.bodySmall)
+@@ -142,16 +155,29 @@ fun CircleScreen(content: PaddingValues, actions: com.opentune.ui.browse.SongAct
+             item {Text("Outgoing",Modifier.padding(horizontal=20.dp),style=MaterialTheme.typography.titleMedium)}
+             items(profile.outgoing.size){i->val c=profile.outgoing[i];Row(Modifier.padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically){Text("Awaiting approval",Modifier.weight(1f));TextButton(onClick={Circle.cancel(c.id)}){Text("Cancel")}}}
+         }else if(friends){
+-            item {TextButton(onClick={scan=true},Modifier.padding(horizontal=16.dp)){Text("Scan friend's QR")}}
++            item {TextButton(onClick={find=true},Modifier.padding(horizontal=16.dp)){Text("Add friend")}}
+             if(profile.friends.isEmpty())item {Text("Your circle is empty",Modifier.padding(24.dp))}
+             items(profile.friends.size){i->val c=profile.friends[i];Row(Modifier.fillMaxWidth().clickable{selected=c}.padding(horizontal=20.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){val remote=remoteProfiles[c.id];FriendAvatar(remote?.photo64.orEmpty(),remote?.name?:c.name,48);Column(Modifier.weight(1f)){Text(remote?.name?:c.name,fontWeight=FontWeight.SemiBold);Text(presence[c.id]?.let{"${it.title} · ${it.artist}"}?:"No shared activity",style=MaterialTheme.typography.bodySmall)};Icon(ImageVector.vectorResource(AppIcons.KeyboardArrowRight),"Open profile")}}
+         }else{
+             item { Column(Modifier.fillMaxWidth().padding(horizontal=16.dp).clip(RoundedCornerShape(24.dp)).background(Color(0xBB201B30)).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){Avatar(profile.photo,profile.name,72);Column(Modifier.weight(1f)){Text(profile.name,color=Color.White,style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.SemiBold);TextButton(onClick={edit=true}){Text("Edit profile",color=Color.White)}}}
++                if (profile.handle.isEmpty()) {
++                    TextButton(onClick = { choose = true }, enabled = profile.ready) { Text("Choose permanent username") }
++                } else {
++                    androidx.compose.foundation.text.selection.SelectionContainer {
++                        Text("@" + profile.handle, color = Color.White)
++                    }
++                    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
++                    TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString("@" + profile.handle)) }) { Text("Copy username") }
++                }
++                if (playingNote.isNotBlank()) {
++                    Text("♪  " + playingNote, color = Color.White, maxLines = 2)
++                    Text(if (profile.sharing) "Visible to friends" else "Only you", color = Color.LightGray, style = MaterialTheme.typography.labelSmall)
++                }
+                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){Stat(profile.friends.size.toString(),"Friends");Stat(stats.first.toString(),"Songs");Stat("${stats.second}h","Listening")}
+                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){palettes.forEachIndexed { i, colors -> Box(Modifier.size(34.dp).clip(CircleShape).background(androidx.compose.ui.graphics.Brush.linearGradient(colors)).clickable{palette=i;prefs.edit().putInt("palette",i).apply();Circle.profileChanged()},contentAlignment=Alignment.Center){if(palette==i)Text("✓",color=Color.Black)} }}
+             } }
+-            item { Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){Button(onClick={qr=true},modifier=Modifier.weight(1f)){Text("My QR",maxLines=1)};FilledTonalButton(onClick={scan=true},modifier=Modifier.weight(1f)){Text("Add friend",maxLines=1)}} }
++            item { Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){Button(onClick={qr=true},modifier=Modifier.weight(1f)){Text("My QR",maxLines=1)};FilledTonalButton(onClick={find=true},modifier=Modifier.weight(1f)){Text("Add friend",maxLines=1)}} }
+             item { TextButton(onClick={gallery.launch("image/*")},modifier=Modifier.padding(horizontal=16.dp)){Text("Scan saved QR",color=Color.White)} }
+             item {Action("Spaces","",onSpaces)}
+             item {Action("Friends",profile.friends.size.toString()){friends=true}}
+@@ -204,3 +230,66 @@ fun CircleScreen(content: PaddingValues, actions: com.opentune.ui.browse.SongAct
+     }
+     confirm?.let{block->AlertDialog(onDismissRequest={confirm=null},title={Text(if(block)"Block $name?" else "Remove $name?")},text={Text(if(block)"This person will no longer be able to contact you through Circle." else "Remove this person from your Circle.")},confirmButton={TextButton(onClick={confirm=null;onRemove(block)}){Text(if(block)"Block" else "Remove")}},dismissButton={TextButton(onClick={confirm=null}){Text("Cancel")}})}
+ }
++
++@Composable private fun ChooseUsername(close: () -> Unit) {
++    var input by remember { mutableStateOf("") }
++    var confirm by remember { mutableStateOf(false) }
++    var error by remember { mutableStateOf(false) }
++    AlertDialog(onDismissRequest = close, title = { Text("Permanent username") },
++        text = {
++            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
++                Text("Use 3–18 letters, numbers or underscores. Circle adds a unique identity suffix. You can still edit your display name.")
++                OutlinedTextField(input, { input = it.lowercase().take(18); confirm = false }, singleLine = true,
++                    label = { Text("Username") })
++                if (confirm) Text("Keep @$input with your identity suffix permanently? Your account stays private until you enable search in Privacy.")
++                if (error) Text("Could not save username. Try again.")
++            }
++        },
++        confirmButton = {
++            TextButton(enabled = input.matches(Regex("[a-z0-9_]{3,18}")), onClick = {
++                if (!confirm) confirm = true else if (Circle.chooseHandle(input)) close() else error = true
++            }) { Text(if (confirm) "Set permanently" else "Continue") }
++        },
++        dismissButton = { TextButton(onClick = close) { Text("Cancel") } })
++}
++
++@Composable private fun FindUsername(close: () -> Unit, scan: () -> Unit) {
++    var input by remember { mutableStateOf("") }
++    var result by remember { mutableStateOf<Circle.Result?>(null) }
++    var busy by remember { mutableStateOf(false) }
++    var message by remember { mutableStateOf("") }
++    val scope = rememberCoroutineScope()
++    AlertDialog(onDismissRequest = close, title = { Text("Add friend") },
++        text = {
++            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
++                OutlinedTextField(input, { input = it.take(34); result = null; message = "" },
++                    enabled = !busy, singleLine = true, label = { Text("Full @username") })
++                Text("Include the dot and suffix. Public relays receive your lookup. Use QR for private accounts.",
++                    style = MaterialTheme.typography.bodySmall)
++                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
++                if (message.isNotBlank()) Text(message)
++                result?.let { Text(it.name, style = MaterialTheme.typography.titleLarge); Text("@" + it.handle) }
++                TextButton(onClick = scan) { Text("Scan QR instead") }
++            }
++        },
++        confirmButton = {
++            TextButton(enabled = !busy && input.isNotBlank(), onClick = {
++                val found = result
++                if (found != null) { Circle.requestUser(found); close() }
++                else scope.launch {
++                    busy = true
++                    message = ""
++                    try {
++                        result = Circle.findHandle(input)
++                        if (result == null) message = "No public match. Check the full username or use QR."
++                    } catch (cancel: kotlinx.coroutines.CancellationException) {
++                        throw cancel
++                    } catch (failure: IllegalArgumentException) {
++                        message = "Enter the full username including the dot and suffix."
++                    } catch (failure: Exception) {
++                        message = "Circle is unavailable. Try again later."
++                    } finally { busy = false }
++                }
++            }) { Text(if (result == null) "Search" else "Send request") }
++        }, dismissButton = { TextButton(onClick = close) { Text("Close") } })
++}
+diff --git a/app/src/main/java/com/opentune/ui/home/HomeScreen.kt b/app/src/main/java/com/opentune/ui/home/HomeScreen.kt
+index 600febc..d477e26 100644
+--- a/app/src/main/java/com/opentune/ui/home/HomeScreen.kt
++++ b/app/src/main/java/com/opentune/ui/home/HomeScreen.kt
+@@ -1,4 +1,6 @@
+ package com.opentune.ui.home
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.foundation.layout.statusBarsPadding
+ 
+ import com.opentune.ui.theme.AppShapes
+ 
+@@ -237,13 +239,13 @@ fun HomeScreen(
+     }
+     // The artists picked at the welcome count too, so a new install has genres from the start.
+     val followed by com.opentune.data.releases.NewReleases.followed.collectAsState()
+-    LaunchedEffect(records.size / 25, hidden, followed.size) {
++    LaunchedEffect(records.firstOrNull()?.artist, hidden, followed.size) {
+         // Over the whole history, so off the main thread, as the derived rows are.
+         val ask = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+             val top = hidden.records(records).groupBy { com.opentune.data.history.Wrapped.mainArtist(it.artist) }
+                 .filterKeys { it.isNotBlank() }.toList().sortedByDescending { it.second.size }.take(GENRE_ARTISTS).map { it.first }
+             val picked = followed.sortedByDescending { it.followedAt }.map { it.name }.filterNot { hidden.hidesArtist(it) }
+-            (top + picked).distinct()
++            (hidden.records(records.take(12)).map { com.opentune.data.history.Wrapped.mainArtist(it.artist) } + top + picked).filter { it.isNotBlank() }.distinct()
+         }
+         if (ask.isNotEmpty()) com.opentune.data.metadata.ArtistGenres.learn(ask)
+     }
+@@ -264,7 +266,15 @@ fun HomeScreen(
+     val discoverMixes by com.opentune.data.reco.GenreDiscover.mixes.collectAsState()
+     val discoverSeeds = rememberHomeDerived("discoverSeeds", records, artistGenres, hidden, seeds, initial = LinkedHashMap()) {
+         val genreOf = { a: String -> artistGenres[com.opentune.data.metadata.ArtistGenres.key(a)] }
+-        val fromHistory = com.opentune.data.history.GenreMixes.favourites(records, genreOf, hidden)
++        val fromHistory = linkedMapOf<String, List<com.opentune.data.model.Song>>()
++        val recent = hidden.records(records.take(45)).distinctBy { it.videoId }
++        recent.groupBy { genreOf(com.opentune.data.history.Wrapped.mainArtist(it.artist)) }
++            .entries.sortedByDescending { it.value.size }.forEach { (genre, songs) ->
++                if (genre != null && songs.size >= 2) fromHistory[genre] = songs.take(3).map { it.toSong() }
++            }
++        com.opentune.data.history.GenreMixes.favourites(records, genreOf, hidden).forEach { (genre, songs) ->
++            if (genre !in fromHistory) fromHistory[genre] = songs
++        }
+         if (com.opentune.data.reco.HomeSeed.isShort(records.size)) {
+             seeds.forEach { a ->
+                 val g = genreOf(a.name) ?: return@forEach
+@@ -377,11 +387,38 @@ fun HomeScreen(
+     val aura by com.opentune.ui.aura.Aura.prefs.collectAsState()
+     if (aura.motion) {
+         val current = player?.currentSong?.collectAsState()?.value
+-        val visualItems = remember(current, featured, speedDial, first, more, freshPicks, hidden, hideExplicit) {
++        var preview by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<ShelfItem?>(null) }
++        LaunchedEffect(preview) {
++            if (preview != null) {
++                kotlinx.coroutines.delay(2700)
++                preview = null
++            }
++        }
++        val visualItems = remember(current, featured, speedDial, first, more, freshPicks, hidden, hideExplicit, records, artistGenres, discover) {
+             val now = current?.takeUnless { hidden.hides(it) || (hideExplicit && it.isExplicit == true) }?.let { ShelfItem(it.title,it.artist,it.thumbnailUrl,it.videoId,null,it.isExplicit == true,it.isVideo) }
+-            (listOfNotNull(now) + featured + speedDial + freshPicks?.items.orEmpty() + (first + more).flatMap { it.items })
++            fun artist(name: String) = com.opentune.data.history.Wrapped.mainArtist(name)
++            fun genre(name: String) = artistGenres[com.opentune.data.metadata.ArtistGenres.key(artist(name))]
++            val recent = hidden.records(records.take(60)).distinctBy { it.videoId }.take(24)
++            val taste = recent.mapNotNull { genre(it.artist) }.groupingBy { it }.eachCount()
++            val played = records.take(250).groupingBy { it.videoId }.eachCount()
++            val seeds = recent.take(8).map { artist(it.artist) }.toSet()
++            val newTracks = discover.flatMap { it.songs }.map {
++                ShelfItem(it.title, it.artist, it.thumbnailUrl, it.videoId, null, it.isExplicit == true, it.isVideo)
++            }
++            val pool = (newTracks + freshPicks?.items.orEmpty() + featured + speedDial + withoutPodcasts(first + more, true).flatMap { it.items })
+                 .filter { it.thumbnailUrl != null && (it.videoId != null || it.browseId != null) && (!hideExplicit || !it.explicit) }
+-                .distinctBy { it.videoId ?: it.browseId }.take(100)
++                .filter { it.videoId != now?.videoId || it.videoId == null }
++                .filter { it.toSong()?.let(hidden::hides) != true }
++                .distinctBy { it.videoId ?: it.browseId }
++                .sortedByDescending { item ->
++                    val plays = played[item.videoId] ?: 0
++                    val matches = genre(item.subtitle)?.let { taste[it] } ?: 0
++                    minOf(matches, 5) * 3 + (if (plays == 0) 9 else -minOf(plays, 8)) +
++                        (if (artist(item.subtitle) in seeds) 2 else 0)
++                }
++            val seenArtists = mutableSetOf<String>()
++            val (varied, rest) = pool.partition { it.videoId == null || seenArtists.add(artist(it.subtitle)) }
++            (listOfNotNull(now) + varied + rest).take(100)
+         }
+         com.opentune.ui.components.MarkRefreshBox(isRefreshing = refreshing, onRefresh = refreshHome, modifier = Modifier.fillMaxSize()) {
+             LazyColumn(state = listState, contentPadding = contentPadding, modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars).testTag("melune-home-feed")) {
+@@ -395,10 +432,10 @@ fun HomeScreen(
+                 }}
+                 val groups = visualItems.chunked(5)
+                 itemsIndexed(groups, key={i,_ -> "comic:$i"}) { i,group ->
+-                    com.opentune.ui.aura.ComicPage(group,player,!covered&&kotlin.math.abs(listState.firstVisibleItemIndex-(i+1))<=1&&!listState.isScrollInProgress,intro=i==0,onClick={ item -> if(player!=null&&item.videoId!=null&&item.videoId==current?.videoId)player.togglePlayPause() else onItemClick(item) })
++                    com.opentune.ui.aura.ComicPage(group,player,!covered&&kotlin.math.abs(listState.firstVisibleItemIndex-(i+1))<=1&&!listState.isScrollInProgress,intro=i==0,onClick={ item -> if(item.videoId!=null) preview=item; if(player!=null&&item.videoId!=null&&item.videoId==current?.videoId)player.togglePlayPause() else onItemClick(item) })
+                 }
+                 if(visualItems.isEmpty()) item { if(state is UiState.Error) ErrorState((state as UiState.Error).message,onRetry={loader.reload()}) else ShelfPlaceholder() }
+-                val allMixes = (mixes + genreMixes + discover).take(12)
++                val allMixes = (discover + genreMixes + mixes).take(12)
+                 if(allMixes.isNotEmpty()) item { LazyRow(contentPadding=PaddingValues(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                     itemsIndexed(allMixes) { _,mix ->
+                         val art = mix.songs.firstOrNull()?.thumbnailUrl
+@@ -408,6 +445,16 @@ fun HomeScreen(
+                 }}
+             }
+         }
++        preview?.let { tapped ->
++            androidx.compose.ui.window.Popup(alignment = Alignment.TopCenter) {
++                Column(Modifier.statusBarsPadding().padding(top = 12.dp).clip(RoundedCornerShape(18.dp))
++                    .background(androidx.compose.ui.graphics.Color(0xF01B1924)).padding(horizontal = 22.dp, vertical = 12.dp),
++                    horizontalAlignment = Alignment.CenterHorizontally) {
++                    Text(tapped.title, color = androidx.compose.ui.graphics.Color.White, maxLines = 1, style = MaterialTheme.typography.titleMedium)
++                    Text(tapped.toSong()?.artist ?: tapped.subtitle, color = androidx.compose.ui.graphics.Color(0xFFCFC5E6), maxLines = 1)
++                }
++            }
++        }
+         return
+     }
+     com.opentune.ui.components.MarkRefreshBox(
+diff --git a/app/src/main/java/com/opentune/ui/player/PlayerParts.kt b/app/src/main/java/com/opentune/ui/player/PlayerParts.kt
+index 82c9abd..c1d8a88 100644
+--- a/app/src/main/java/com/opentune/ui/player/PlayerParts.kt
++++ b/app/src/main/java/com/opentune/ui/player/PlayerParts.kt
+@@ -1834,7 +1834,17 @@ fun MiniPlayer(
+                 }
+             },
+     ) {
+-        MiniRow(song, isPlaying, isBuffering, hasNext, progress, accent, track, onTogglePlay, onNext, landing)
++        Box(Modifier.fillMaxSize()) {
++            MiniRow(song, isPlaying, isBuffering, hasNext, progress, accent, track, onTogglePlay, onNext, landing)
++            if (unified) {
++                val ink = androidx.compose.material3.LocalContentColor.current
++                androidx.compose.foundation.Canvas(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp)) {
++                    drawRect(ink.copy(alpha = .14f))
++                    drawRect(ink.copy(alpha = .88f), size = androidx.compose.ui.geometry.Size(
++                        size.width * progress().coerceIn(0f, 1f), size.height))
++                }
++            }
++        }
+     }
+ }
+ 
+@@ -1846,10 +1856,10 @@ private fun MiniRow(
+ ) {
+     Row(Modifier.fillMaxSize().padding(start = 9.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+-            Artwork(song.thumbnailUrl.artworkAt(ROW_ART_PX), Modifier.size(48.dp).then(landing), RoundedCornerShape(15.dp))
++            Artwork(song.thumbnailUrl.artworkAt(ROW_ART_PX), Modifier.size(36.dp).then(landing), RoundedCornerShape(10.dp))
+             Column(Modifier.weight(1f).padding(start = 8.dp)) {
+-                Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+-                Text(song.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, color = androidx.compose.material3.LocalContentColor.current.copy(alpha = .68f))
++                Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
++                Text(song.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium, color = androidx.compose.material3.LocalContentColor.current.copy(alpha = .68f))
+             }
+         }
+         val label = if (isPlaying) "Pause" else "Play"
+diff --git a/app/src/main/java/com/opentune/ui/player/PlayerScreen.kt b/app/src/main/java/com/opentune/ui/player/PlayerScreen.kt
+index 99dc93e..acb90b4 100644
+--- a/app/src/main/java/com/opentune/ui/player/PlayerScreen.kt
++++ b/app/src/main/java/com/opentune/ui/player/PlayerScreen.kt
+@@ -3171,7 +3171,7 @@ fun MiniPlayerBar(
+     val hasNext by vm.hasNext.collectAsState()
+     val hasPrevious by vm.hasPrevious.collectAsState()
+     val duration by vm.durationMs.collectAsState()
+-    val position: () -> Long = if (inline) rememberPlaybackPosition(vm) else { { 0L } }
++    val position: () -> Long = if (inline || com.opentune.ui.LocalUnifiedDock.current) rememberPlaybackPosition(vm) else { { 0L } }
+     val haptics = com.opentune.ui.components.rememberHaptics()
+     val remote by com.opentune.data.connect.Connect.controlling.collectAsState()
+     remote?.let { device -> RemoteMiniPlayer(device, onExpand, modifier, inline, replica); return }
+diff --git a/app/src/main/java/com/opentune/ui/player/SoundModes.kt b/app/src/main/java/com/opentune/ui/player/SoundModes.kt
+index 5773bd7..d76f699 100644
+--- a/app/src/main/java/com/opentune/ui/player/SoundModes.kt
++++ b/app/src/main/java/com/opentune/ui/player/SoundModes.kt
+@@ -1,5 +1,6 @@
+ package com.opentune.ui.player
+ 
++import androidx.compose.foundation.verticalScroll
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.collectAsState
+ import androidx.compose.runtime.getValue
+@@ -38,6 +39,7 @@ internal fun SoundModesSheet(onDismiss: () -> Unit) {
+     val supported = playback.bitPerfectMode == BitPerfectOutput.OFF
+     val remote by com.opentune.data.connect.Connect.controlling.collectAsState()
+     FloatingCard(onDismiss = onDismiss, title = "Sound modes", icon = ImageVector.vectorResource(AppIcons.Equalizer), expandable = true) {
++        androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+         SoundMode.entries.forEachIndexed { index, mode ->
+             if (index > 0) RowDivider()
+             NavRow(mode.title, onClick = { AppSettings.updateEqualizer { mode.applyTo(it) }; onDismiss() },
+@@ -45,5 +47,6 @@ internal fun SoundModesSheet(onDismiss: () -> Unit) {
+                 enabled = supported && remote == null,
+                 disabledReason = if (remote != null) "Available on the playing device" else "Turn off bit-perfect output to use sound modes")
+         }
++        }
+     }
+ }
+diff --git a/core/src/main/java/com/opentune/data/circle/Circle.kt b/core/src/main/java/com/opentune/data/circle/Circle.kt
+index c6b52dc..e1af73f 100644
+--- a/core/src/main/java/com/opentune/data/circle/Circle.kt
++++ b/core/src/main/java/com/opentune/data/circle/Circle.kt
+@@ -35,8 +35,8 @@ object Circle {
+     @Serializable data class Contact(val id: String, val name: String, val request: String, val since: Long)
+     @Serializable data class Wire(val type: String, val request: String, val name: String = "", val token: String = "", val at: Long, val title: String = "", val artist: String = "", val palette: Int = 0, val photo64: String = "", val songs: Int = -1, val minutes: Long = -1, val favorites: List<String> = emptyList(), val shared: Boolean = false)
+     @Serializable data class Pending(val peer: String, val message: Wire)
+-    @Serializable data class Data(val key: String, val name: String = "Listener", val photo: String = "", val token: String = "", val expires: Long = 0, val duration: Long = 1440, val single: Boolean = false, val enabled: Boolean = true, val sharing: Boolean = false, val friends: List<Contact> = emptyList(), val incoming: List<Contact> = emptyList(), val outgoing: List<Contact> = emptyList(), val outbox: List<Pending> = emptyList(), val blocked: List<String> = emptyList(), val seen: List<String> = emptyList(), val shareProfile: Boolean = false)
+-    data class View(val ready: Boolean = false, val name: String = "Listener", val photo: String = "", val invite: String? = null, val expires: Long = 0, val duration: Long = 1440, val single: Boolean = false, val enabled: Boolean = true, val sharing: Boolean = false, val friends: List<Contact> = emptyList(), val incoming: List<Contact> = emptyList(), val outgoing: List<Contact> = emptyList(), val blocked: List<String> = emptyList(), val error: String? = null, val shareProfile: Boolean = false)
++    @Serializable data class Data(val key: String, val name: String = "Listener", val photo: String = "", val token: String = "", val expires: Long = 0, val duration: Long = 1440, val single: Boolean = false, val enabled: Boolean = true, val sharing: Boolean = false, val friends: List<Contact> = emptyList(), val incoming: List<Contact> = emptyList(), val outgoing: List<Contact> = emptyList(), val outbox: List<Pending> = emptyList(), val blocked: List<String> = emptyList(), val seen: List<String> = emptyList(), val shareProfile: Boolean = false, val handle: String = "", val discoverable: Boolean = false)
++    data class View(val ready: Boolean = false, val name: String = "Listener", val photo: String = "", val invite: String? = null, val expires: Long = 0, val duration: Long = 1440, val single: Boolean = false, val enabled: Boolean = true, val sharing: Boolean = false, val friends: List<Contact> = emptyList(), val incoming: List<Contact> = emptyList(), val outgoing: List<Contact> = emptyList(), val blocked: List<String> = emptyList(), val error: String? = null, val shareProfile: Boolean = false, val handle: String = "", val discoverable: Boolean = false)
+     data class Listening(val title: String, val artist: String, val at: Long)
+     data class FriendProfile(val name:String,val palette:Int,val photo64:String,val songs:Int,val minutes:Long,val favorites:List<String>,val at:Long,val shared:Boolean)
+     data class Invite(val peer:String,val name:String,val code:String,val spaces:Boolean,val at:Long)
+@@ -65,7 +65,7 @@ object Circle {
+     private fun signal(text: String) { _notice.tryEmit(text) }
+     // Only called from Android's encrypted full-backup session. Exclude
+     // live invitation tokens, pending messages, local URIs and sharing grants.
+-    private fun portable(d: Data) = Data(key = d.key, name = d.name, enabled = false,
++    private fun portable(d: Data) = Data(key = d.key, handle = d.handle, name = d.name, enabled = false,
+         friends = d.friends, blocked = d.blocked, seen = d.seen)
+ 
+     fun recoverySnapshot(context: Context): ByteArray? {
+@@ -109,7 +109,7 @@ object Circle {
+     private fun show() {
+         val d = data ?: return
+         val qr = if (CircleProtocol.active(d.token,d.expires,d.enabled,now())) "melune-circle:1:$publicKey:${d.token}:${d.expires}" else null
+-        _view.value = View(true,d.name,d.photo,qr,d.expires,d.duration,d.single,d.enabled,d.sharing,d.friends,d.incoming,d.outgoing,d.blocked,shareProfile=d.shareProfile)
++        _view.value = View(true,d.name,d.photo,qr,d.expires,d.duration,d.single,d.enabled,d.sharing,d.friends,d.incoming,d.outgoing,d.blocked,shareProfile=d.shareProfile,handle=d.handle,discoverable=d.discoverable)
+         _presence.value = _presence.value.filterKeys { id -> d.friends.any { it.id == id } }
+         _profiles.value = _profiles.value.filterKeys { id -> d.friends.any { it.id == id } }
+         _invites.value = _invites.value.filter { invite -> d.friends.any { it.id == invite.peer } }
+@@ -121,7 +121,7 @@ object Circle {
+         data = d; show(); return true
+     }
+     fun refresh() = show()
+-    fun edit(name: String, photo: String) { data?.let { save(it.copy(name = name.trim().take(30).ifBlank { "Listener" }, photo = photo.take(512))); publishProfile() } }
++    fun edit(name: String, photo: String) { data?.let { save(it.copy(name = name.trim().take(30).ifBlank { "Listener" }, photo = photo.take(512))); publishProfile(); publishListing() } }
+     fun shareProfile(on:Boolean){data?.let{if(save(it.copy(shareProfile=on)))publishProfile()}}
+     fun profileChanged(){publishProfile()}
+     fun dismissInvite(peer:String){_invites.value=_invites.value.filterNot{it.peer==peer}}
+@@ -170,7 +170,7 @@ object Circle {
+         val p = RelayPool(Together.RELAYS.take(3),filter); pool=p
+         job=scope.launch {
+             launch { p.events.collect { event -> val decoded=withContext(Dispatchers.Default){decode(event)} ?: return@collect; receive(event.pubkey,decoded) } }
+-            launch { p.connected.collect { count -> _online.value=count; if(count>0){ flush(); publishPresence();publishProfile() } } }
++            launch { p.connected.collect { count -> _online.value=count; if(count>0){ flush(); publishPresence();publishProfile(); publishListing() } } }
+             launch { while(isActive){ delay(30000); show(); if(p.connected.value>0) flush(); _presence.value=_presence.value.filterValues { now()-it.at<120000 }; publishPresence();_profiles.value=_profiles.value.filterValues{now()-it.at<180000};_invites.value=_invites.value.filter{now()-it.at<120000};publishProfile() } }
+         }
+         p.start()
+@@ -199,6 +199,85 @@ object Circle {
+     }
+     private fun flush(){ val d=data?:return; val kept=d.outbox.filter{now()-it.message.at<WEEK}; val outgoing=d.outgoing.filter{now()-it.since<WEEK}; val incoming=d.incoming.filter{now()-it.since<WEEK}; if(kept!=d.outbox||outgoing!=d.outgoing||incoming!=d.incoming)save(d.copy(outbox=kept,outgoing=outgoing,incoming=incoming)); kept.take(100).forEach{send(it.peer,it.message)} }
+     private fun queued(d: Data, peer: String, w: Wire)=d.copy(outbox=(d.outbox.filterNot{it.peer==peer&&it.message.request==w.request&&it.message.type==w.type}+Pending(peer,w)).takeLast(100))
++    // One addressable signed event per identity. No central name authority.
++    private const val DIRECTORY = 31482
++    private val basePattern = Regex("[a-z0-9_]{3,18}")
++    private val fullPattern = Regex("[a-z0-9_]{3,18}\\.[a-f0-9]{12}")
++    class Result internal constructor(val peer: String, val name: String, val handle: String)
++    fun chooseHandle(raw: String): Boolean {
++        val d = data ?: return false
++        val base = raw.trim().lowercase()
++        if (d.handle.isNotBlank() || !basePattern.matches(base) || !hex.matches(publicKey)) return false
++        return save(d.copy(handle = base + "." + publicKey.take(12)))
++    }
++
++    fun searchable(on: Boolean) {
++        val d = data ?: return
++        if (d.handle.isBlank() || d.discoverable == on) return
++        if (save(d.copy(discoverable = on))) publishListing(revoke = !on)
++    }
++
++    private fun publishListing(revoke: Boolean = false) {
++        val d = data ?: return
++        if (d.handle.isBlank() || (!d.discoverable && !revoke)) return
++        val p = pool ?: return
++        val k = privateKey ?: return
++        val tags = listOf(listOf("d", "melune-profile"), listOf("t", "melune-" + d.handle),
++            listOf("expiration", ((now() + WEEK) / 1000).toString()))
++        scope.launch {
++            val event = withContext(Dispatchers.Default) {
++                NostrEvent.signed(k, DIRECTORY, tags, if (revoke) "" else d.name)
++            }
++            if (pool === p && data?.discoverable == !revoke && data?.name == d.name) p.publish(event)
++        }
++    }
++
++    suspend fun findHandle(raw: String): Result? {
++        val h = raw.trim().removePrefix("@").lowercase()
++        require(fullPattern.matches(h)) { "Use the full username including the dot and suffix." }
++        val suffix = h.substringAfterLast('.')
++        val tag = "melune-$h"
++        val filter = buildJsonObject {
++            put("kinds", JsonArray(listOf(JsonPrimitive(DIRECTORY))))
++            put("#t", JsonArray(listOf(JsonPrimitive(tag))))
++            put("since", (now()-WEEK)/1000)
++            put("limit", 12)
++        }
++        val lookup = RelayPool(Together.RELAYS.take(3), filter)
++        var newest: NostrEvent? = null
++        var online = false
++        try {
++            lookup.start()
++            withTimeoutOrNull(4500L) {
++                lookup.events.collect { e ->
++                    if (e.kind == DIRECTORY && e.pubkey.startsWith(suffix) && e.content.length <= 30 &&
++                        e.createdAt in (now()-WEEK)/1000..now()/1000+60 &&
++                        listOf("t", tag) in e.tags && listOf("d", "melune-profile") in e.tags &&
++                        e.createdAt > (newest?.createdAt ?: 0L) && withContext(Dispatchers.Default) { e.authentic() }) newest = e
++                }
++            }
++            online = lookup.connected.value > 0
++        } finally { lookup.close() }
++        check(online || newest != null) { "Could not reach Circle. Try again later." }
++        val event = newest ?: return null
++        if (event.content.isBlank() || event.pubkey in data?.blocked.orEmpty()) return null
++        return Result(event.pubkey, event.content, h)
++    }
++
++    fun requestUser(found: Result) {
++        val d = data ?: return
++        val peer = found.peer
++        if (peer == publicKey || peer in d.blocked || d.friends.any { it.id == peer } ||
++            d.outgoing.any { it.id == peer } || d.incoming.any { it.id == peer } || d.outgoing.size >= 50) {
++            signal("Already connected, unavailable or pending")
++            return
++        }
++        val id = random()
++        val w = Wire("request", id, d.name, "user:" + found.handle, now())
++        val next = d.copy(outgoing = d.outgoing + Contact(peer, found.name, id, w.at))
++        if (save(queued(next, peer, w))) { send(peer, w); signal("Friend request queued") }
++    }
++
+     fun scan(raw:String){
+         val d=data?:return
+         val invite=CircleProtocol.parse(raw,now()) ?: run { signal("Invalid or expired Circle QR code");return }
+@@ -213,11 +292,12 @@ object Circle {
+         when(w.type){
+             "request" -> {
+                 if(d.incoming.any{it.id==peer&&it.request==id}||d.friends.any{it.id==peer&&it.request==id}||mark in d.seen)return
+-                if(!CircleProtocol.accepts(d.token,w.token,d.expires,d.enabled,now())||d.incoming.size>=50||d.friends.any{it.id==peer})return
++                val byName = d.discoverable && d.handle.isNotBlank() && w.token == "user:" + d.handle
++                if((!byName && !CircleProtocol.accepts(d.token,w.token,d.expires,d.enabled,now()))||d.incoming.size>=50||d.friends.any{it.id==peer})return
+                 val crossing = d.outgoing.firstOrNull { it.id == peer }
+                 // Simultaneous scans choose the same winning request on both phones.
+                 if (crossing != null && crossing.request < id) return
+-                val next=d.copy(incoming=d.incoming.filterNot{it.id==peer}+Contact(peer,w.name.ifBlank{"Listener"},id,w.at),outgoing=d.outgoing.filterNot{it.id==peer},outbox=d.outbox.filterNot{it.peer==peer&&it.message.type=="request"},token=if(d.single)"" else d.token,seen=(d.seen+mark).takeLast(500))
++                val next=d.copy(incoming=d.incoming.filterNot{it.id==peer}+Contact(peer,w.name.ifBlank{"Listener"},id,w.at),outgoing=d.outgoing.filterNot{it.id==peer},outbox=d.outbox.filterNot{it.peer==peer&&it.message.type=="request"},token=if(d.single && !byName)"" else d.token,seen=(d.seen+mark).takeLast(500))
+                 if(save(next))signal("New friend request")
+             }
+             "accept","decline" -> {
+@@ -246,6 +326,10 @@ object Circle {
+     fun cancel(peer:String){ val d=data?:return;val pending=d.outgoing.firstOrNull{it.id==peer}?:return; val w=Wire("cancel",pending.request,at=now()); if(save(queued(d.copy(outgoing=d.outgoing-pending,outbox=d.outbox.filterNot{it.peer==peer&&it.message.type=="request"}),peer,w)))send(peer,w) }
+     fun remove(peer:String,block:Boolean){val d=data?:return;val c=d.friends.firstOrNull{it.id==peer} ?: d.incoming.firstOrNull{it.id==peer} ?: d.outgoing.firstOrNull{it.id==peer}; val next=d.copy(friends=d.friends.filterNot{it.id==peer},incoming=d.incoming.filterNot{it.id==peer},outgoing=d.outgoing.filterNot{it.id==peer},outbox=d.outbox.filterNot{it.peer==peer},blocked=if(block)(d.blocked+peer).distinct() else d.blocked); val w=c?.let{Wire("remove",it.request,at=now())}; if(save(if(w==null)next else queued(next,peer,w))&&w!=null)send(peer,w)}
+     fun unblock(peer:String){data?.let{save(it.copy(blocked=it.blocked-peer))}}
+-    fun playback(title:String,artist:String){if(title==playingTitle&&artist==playingArtist)return;playingTitle=title.take(200);playingArtist=artist.take(200);publishPresence()}
++    private val _note = MutableStateFlow("")
++    val note = _note.asStateFlow()
++    fun playback(title:String,artist:String){
++        _note.value = if (title.isBlank()) "" else listOf(title, artist).filter { it.isNotBlank() }.joinToString(" · ")
++        if(title==playingTitle&&artist==playingArtist)return;playingTitle=title.take(200);playingArtist=artist.take(200);publishPresence()}
+     private fun publishPresence(clear:Boolean=false){val d=data?:return;if(!d.sharing&&!clear)return;d.friends.take(100).forEach{send(it.id,Wire("presence",it.request,at=now(),title=if(clear)"" else playingTitle,artist=if(clear)"" else playingArtist))}}
+ }
+diff --git a/fastlane/metadata/android/en-US/changelogs/68.txt b/fastlane/metadata/android/en-US/changelogs/68.txt
+new file mode 100644
+index 0000000..8f0302b
+--- /dev/null
++++ b/fastlane/metadata/android/en-US/changelogs/68.txt
+@@ -0,0 +1 @@
++4.1.0 • Party lighting, immersive Prism, compact dock with live progress, recent-genre discovery, song previews and optional Circle username lookup. Sound modes now scroll.
