@@ -491,7 +491,7 @@ index 823aef3..f0378d6 100644
                      ToggleRow(
                          "Wide-screen layout",
 diff --git a/core/src/main/java/com/opentune/playback/AudioLevels.kt b/core/src/main/java/com/opentune/playback/AudioLevels.kt
-index cc06ed2..c51297c 100644
+index cc06ed2..fc4b185 100644
 --- a/core/src/main/java/com/opentune/playback/AudioLevels.kt
 +++ b/core/src/main/java/com/opentune/playback/AudioLevels.kt
 @@ -120,6 +120,9 @@ object AudioLevels {
@@ -504,6 +504,15 @@ index cc06ed2..c51297c 100644
      private val starts = LongArray(SLOTS)
      private val levels = FloatArray(SLOTS)
      private val basses = FloatArray(SLOTS)
+@@ -387,7 +390,7 @@ object AudioLevels {
+             // still registers even when the other three are quiet.
+             val body = (0.65f * mx + 0.35f * vsum / wsum)
+             val target = if (level < SILENCE_RMS) 0f else
+-                (0.64f * omx + 0.36f * body).coerceIn(0f, 1f)
++                (0.91f * omx + 0.25f * body).coerceIn(0f, 1f)
+             // The spring chases a gliding copy of the target, not the
+             // target itself: the copy rises toward a hit's height at
+             // τ ≈ 20 ms — nearly full in three slices, landing with
 @@ -432,6 +435,28 @@ object AudioLevels {
          val high = (out[2] * sens).coerceIn(0f, 1f)
  
