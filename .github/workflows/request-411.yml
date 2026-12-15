@@ -1,0 +1,21 @@
+name: Request Melune 4.1.1 signed OTA
+on:
+  push:
+    branches: [dispatch/melune-4.1.1-69]
+permissions:
+  actions: write
+  contents: read
+jobs:
+  request:
+    if: github.event.created && github.repository == 'ejhay27/Melune'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Dispatch verified version 69 with OTA enabled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/ejhay27/Melune/git/ref/heads/release/melune-4.1.1 --jq .object.sha)" = '46e13fee50794b45610ff5366ee77ed408072a20'
+          test "$(gh release view -R ejhay27/Melune --json tagName --jq .tagName)" = v4.1.0
+          gh workflow run build-android.yml -R ejhay27/Melune --ref release/melune-4.1.1 -f publish=true
