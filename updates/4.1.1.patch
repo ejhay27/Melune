@@ -1,0 +1,1024 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 722fba7..d1aa8b6 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -20,8 +20,8 @@ android {
+         applicationId = "com.opentune"
+         minSdk = 26
+         targetSdk = 36
+-        versionCode = 68
+-        versionName = "4.1.0"
++        versionCode = 69
++        versionName = "4.1.1"
+         // This version's store changelog, shown as What's new when a release
+         // goes out before the app's own notes for it are written.
+         val changelog = rootProject.file("fastlane/metadata/android/en-US/changelogs/$versionCode.txt")
+diff --git a/app/src/main/java/com/opentune/ui/AppRoot.kt b/app/src/main/java/com/opentune/ui/AppRoot.kt
+index 23ddaa0..c4c2c4d 100644
+--- a/app/src/main/java/com/opentune/ui/AppRoot.kt
++++ b/app/src/main/java/com/opentune/ui/AppRoot.kt
+@@ -613,23 +613,31 @@ fun AppRoot(vm: PlayerViewModel) {
+         // A tab chosen is somewhere new, not a way back to the player.
+         playerReturn = null
+         val t = dockTabs[i]
++        val destination = nav.currentDestination?.route
+         when {
+-            // On the tab's root already: Home scrolls to the top and refreshes.
+-            t == tab && route == t.route -> TabEvents.reselect(t.route)
+-            // A sub-page or Search opened from this tab: back to its root.
+-            t == tab -> { tabPages.remove(t); nav.popBackStack(t.route, inclusive = false) }
++            destination == t.route -> TabEvents.reselect(t.route)
++            t == Tab.HOME -> {
++                if (tab != t) tabPages[tab] = pagesAbove(tab)
++                // Home always lands on the feed, including from a Library opened
++                // as a nested page, or after restoring an incomplete back stack.
++                tabPages.remove(t)
++                if (!nav.popBackStack(t.route, inclusive = false)) {
++                    nav.navigate(t.route) {
++                        popUpTo(nav.graph.id) { inclusive = false }
++                        launchSingleTop = true
++                    }
++                }
++            }
+             else -> {
+-                tabPages[tab] = pagesAbove(tab)
+-                tab = t
+-                if (t == Tab.HOME) nav.popBackStack(Tab.HOME.route, inclusive = false)
+-                else nav.navigate(t.route) {
++                val restore = if (tab != t) tabPages.remove(t).orEmpty() else emptyList()
++                nav.navigate(t.route) {
+                     popUpTo(Tab.HOME.route)
+                     launchSingleTop = true
+                 }
+-                // And the pages that were open in it, as they were left.
+-                tabPages.remove(t).orEmpty().forEach { r -> runCatching { nav.navigate(r) } }
++                restore.forEach { r -> runCatching { nav.navigate(r) } }
+             }
+         }
++        tab = t
+     }
+     // Tapped again on Search, the cursor goes straight into the search bar.
+     val openSearch = {
+diff --git a/app/src/main/java/com/opentune/ui/PlayerViewModel.kt b/app/src/main/java/com/opentune/ui/PlayerViewModel.kt
+index 493dd4e..5e8a0c5 100644
+--- a/app/src/main/java/com/opentune/ui/PlayerViewModel.kt
++++ b/app/src/main/java/com/opentune/ui/PlayerViewModel.kt
+@@ -40,7 +40,7 @@ sealed interface LyricsState {
+ /** Playback state and actions shared by every screen, plus the current track's lyrics. */
+ class PlayerViewModel(application: Application) : AndroidViewModel(application) {
+ 
+-    val player = PlayerConnection(application)
++    val player = Together.acquirePlayer(application)
+ 
+     private val artwork = com.opentune.data.covers.PlaybackArtwork()
+     /** A sharper catalogue cover found for the playing track, by its id. */
+@@ -143,14 +143,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application)
+                 com.opentune.ui.aura.Aura.lastTrackChange.value = song?.let { android.os.SystemClock.elapsedRealtime() }
+             }
+         }
+-        Together.attach(player)
+         com.opentune.data.connect.Connect.qualityLabel = {
+             com.opentune.data.NerdStats.playbackSource.value
+                 ?.takeIf { it.mediaId == player.currentSong.value?.videoId }
+                 ?.let { com.opentune.ui.player.qualityStatusLabel(it, player.audioFormat.value, false) }
+         }
+         com.opentune.data.connect.Connect.attach(player)
+-        viewModelScope.launch { player.connect() }
++        viewModelScope.launch { if (!player.connected.value) player.connect() }
+         viewModelScope.launch { watchLyrics() }
+         viewModelScope.launch {
+             combine(player.currentSong, player.queue, player.upNext) { current, queue, next ->
+@@ -446,9 +445,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application)
+     fun bufferedPositionMs(): Long = player.bufferedPositionMs()
+ 
+     override fun onCleared() {
+-        Together.detach()
++        Together.releasePlayer()
+         Connect.detach()
+-        player.disconnect()
+         super.onCleared()
+     }
+ }
+\ No newline at end of file
+diff --git a/app/src/main/java/com/opentune/ui/aura/UpdateWelcome.kt b/app/src/main/java/com/opentune/ui/aura/UpdateWelcome.kt
+index 8d9eb86..20a4e8f 100644
+--- a/app/src/main/java/com/opentune/ui/aura/UpdateWelcome.kt
++++ b/app/src/main/java/com/opentune/ui/aura/UpdateWelcome.kt
+@@ -18,21 +18,19 @@ import androidx.compose.ui.window.DialogProperties
+ @Composable internal fun UpdateWelcome() {
+     val context = LocalContext.current
+     val store = remember { context.getSharedPreferences("melune_release_notes", 0) }
+-    var visible by remember { mutableStateOf(store.getInt("seen", 0) < 68) }
++    var visible by remember { mutableStateOf(store.getInt("seen", 0) < 69) }
+     if (!visible) return
+-    val finish = { store.edit().putInt("seen", 68).apply(); visible = false }
++    val finish = { store.edit().putInt("seen", 69).apply(); visible = false }
+     Dialog(onDismissRequest = finish, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+         Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF29213F), Color(0xFF101016))))
+             .safeDrawingPadding().padding(26.dp)) {
+             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+-                Text("MELUNE   /   4.1", letterSpacing = 3.sp, color = Color(0xFFA0F0E3))
++                Text("MELUNE   /   4.1.1", letterSpacing = 3.sp, color = Color(0xFFA0F0E3))
+                 Text("In this update", color = Color.White, style = MaterialTheme.typography.headlineLarge)
+                 listOf(
+-                    "New in 4.0 · Prism" to "Tap the equalizer on Home during playback to see 12 bands of sound light up around the cover.",
+-                    "New in 4.1 · Party lights" to "Moving light follows your music along both edges. Adjust it in Appearance → Aura.",
+-                    "More music to explore" to "Home favors recent genres and brings forward songs you haven’t played. Tap a cover for its title and artist.",
+-                    "Find friends" to "Set a permanent Circle username. Choose whether others can find you. Sharing your current song is optional.",
+-                    "Fixes" to "A smaller player shows progress in a single line. Prism fills the screen and Sound modes scroll."
++                    "Stay in the Jam" to "Guests reconnect to the host’s current song and position after a signal drop.",
++                    "Your picks" to "Home draws from songs you’ve played or liked, with a boost for genres you’ve been playing lately.",
++                    "Navigation" to "Tap Home from Library to return directly to your feed."
+                 ).forEach { (title, detail) ->
+                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                         Text(title, style = MaterialTheme.typography.titleMedium, color = Color.White)
+diff --git a/app/src/main/java/com/opentune/ui/home/HomeScreen.kt b/app/src/main/java/com/opentune/ui/home/HomeScreen.kt
+index d477e26..dce9070 100644
+--- a/app/src/main/java/com/opentune/ui/home/HomeScreen.kt
++++ b/app/src/main/java/com/opentune/ui/home/HomeScreen.kt
+@@ -119,208 +119,54 @@ fun HomeScreen(
+     onOpenCircle: () -> Unit = {},
+ ) {
+     val runtime by com.opentune.data.config.RemoteConfig.state.collectAsState()
+-    val closedPlaylists by com.opentune.data.config.HomeDismissals.playlists.collectAsState()
+-    val playback by AppSettings.playback.collectAsState()
+-    val loader = rememberLoader(homeCacheKey(playback.recommender)) { MusicRepository.home() }
+-    val state by loader.state.collectAsState()
+-    val refreshing by loader.refreshing.collectAsState()
+-    // New picks shown as soon as they're made, while the rest of the page reloads. They stay
+-    // until the next refresh: YouTube Music's own Quick picks, the same every time, showed
+-    // first and were swapped for these a few seconds later.
+-    val pickScope = androidx.compose.runtime.rememberCoroutineScope()
+-    val fresh = remember(pickScope) { FreshPicks(pickScope) }
+-    val freshPicks = fresh.shelf
+-    val picksPending = fresh.pending
+-    // Pulling Home down also shuffles the rows below its top (see HomeLayout).
+-    var shuffleTurn by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableIntStateOf(0) }
+-    // [reorder] for a refresh asked for (a pull, Home tapped again); the quiet one after a
+-    // listen keeps the rows where they are, so they don't move about under the finger.
+-    val reloadHome: (reorder: Boolean) -> Unit = { reorder ->
+-        if (reorder) shuffleTurn++
+-        fresh.refresh(MusicRepository.refreshPicks())
+-        loader.reload(keepContent = true)
+-    }
+-    val refreshHome: () -> Unit = {
+-        reloadHome(true)
+-        // A pull also asks the dashboard again, so a banner just published shows at once.
+-        pickScope.launch { com.opentune.data.config.RemoteConfig.refresh(force = true) }
+-    }
+-    val moreAll by MusicRepository.homeMore.collectAsState()
++    val ui by AppSettings.ui.collectAsState()
+     val library by AppSettings.library.collectAsState()
+     val hideExplicit = library.hideExplicit
+-    // What the user hid is taken off every song shelf and out of the mixes.
+     val hidden by com.opentune.data.library.LibraryStore.hidden.collectAsState()
+-    val more = remember(moreAll, hideExplicit, hidden) { hidden.shelves(ContentFilter.shelves(moreAll, hideExplicit)) }
++    val disliked by com.opentune.data.library.LibraryStore.disliked.collectAsState()
++    val likes by com.opentune.data.library.LibraryStore.liked.collectAsState()
+     val records by History.records.collectAsState()
+-    val newestListen = records.firstOrNull()?.playedAt
+-    var shownListen by remember { mutableStateOf(newestListen) }
+-    var lastListeningRefresh by remember { mutableStateOf(0L) }
+-    var lastListeningReload by remember { mutableStateOf(android.os.SystemClock.elapsedRealtime()) }
+-    LaunchedEffect(newestListen, covered) {
+-        if (!covered && newestListen != shownListen) {
+-            val wait = (60_000L - (android.os.SystemClock.elapsedRealtime() - lastListeningRefresh)).coerceAtLeast(0)
+-            kotlinx.coroutines.delay(wait)
+-            shownListen = newestListen
+-            val now = android.os.SystemClock.elapsedRealtime()
+-            lastListeningRefresh = now
+-            // While saving data, a listen refreshes the picks only. The whole page, the costly
+-            // part, waits out its freshness (see ScreenCache); a pull still fetches it at once.
+-            if (com.opentune.data.DataPolicy.saving() && now - lastListeningReload < com.opentune.ui.ScreenCache.SAVING_FRESH_MS) {
+-                fresh.refresh(MusicRepository.refreshPicks())
+-            } else {
+-                lastListeningReload = now
+-                reloadHome(false)
+-            }
+-        }
+-    }
+-    val recents = rememberHomeDerived("recents", records, hideExplicit, initial = emptyList()) { ContentFilter.songs(History.recents(records, 100), hideExplicit) }
+-    // Not saved with the page: a page opened from inside it (an artist, from a
+-    // song's menu) is left with one back press, not one that brings the list up again.
+-    var historyOpen by remember { mutableStateOf(false) }
+-    // Kept, not worked out again on every recomposition (a listen, the clock, a scroll's covers):
+-    // a new list each time also made the arrangement below run again each time.
+-    val first = remember(state, hidden, hideExplicit) {
+-        (state as? UiState.Success<List<HomeShelf>>)?.data?.let { hidden.shelves(ContentFilter.shelves(it, hideExplicit)) }.orEmpty()
+-    }
+-    // Podcasts turned off in Settings: YouTube Music's podcast rows are left off Home too (issue 65).
+-    val ui by AppSettings.ui.collectAsState()
+-    val podcastsOn = false // Music-only Home, including profiles with the old toggle enabled.
+-    val feed = remember(first, more, podcastsOn) {
+-        val all = arrangeHomeShelves(withoutPodcasts(first + more, !podcastsOn))
+-        all.copy(quickPicks = arrangeHomeShelves(withoutPodcasts(first, !podcastsOn)).quickPicks ?: all.quickPicks)
+-    }
+-    // YouTube Music's own Speed dial when it sends one (signed in), else the songs
+-    // played most on this phone, with what's hidden or filtered left out.
+-    val collectionPlays by com.opentune.data.history.ListenedCollections.plays.collectAsState()
+-    val localDial = rememberHomeDerived("speedDial", records, collectionPlays, hidden, hideExplicit, initial = emptyList()) {
+-        val picks = com.opentune.data.history.SpeedDial.fromHistory(records, collections = collectionPlays)
+-        hidden.shelves(ContentFilter.shelves(listOf(HomeShelf(com.opentune.data.history.SpeedDial.TITLE, picks)), hideExplicit))
+-            .firstOrNull()?.items.orEmpty()
+-    }
+-    val speedDial = com.opentune.data.history.SpeedDial.personalized(localDial, feed.speedDial?.items.orEmpty())
+-    androidx.compose.runtime.SideEffect { SpeedDialItems.items = speedDial }
+-    val featured = remember(feed, speedDial, recents, hideExplicit, hidden) {
+-        val suggested = feed.quickPicks?.items.orEmpty() + speedDial + feed.cards.flatMap { it.items }
+-        val playable = suggested.filter { it.videoId != null && it.browseId == null && (!hideExplicit || !it.explicit) && it.toSong()?.let(hidden::hides) != true }
+-        val recentItems = hidden.songs(recents).map { ShelfItem(it.title, it.artist, it.thumbnailUrl, it.videoId, null, it.isExplicit == true, it.isVideo) }
+-        (playable.take(1) + listOfNotNull(playable.firstOrNull { it.video }) + recentItems + playable)
+-            .distinctBy { it.videoId }.take(6)
+-    }
+-
+-    // With little history, mixes from the followed artists fill in (see HomeSeed);
+-    // what the user hid stays out of both.
+-    val seedsAll by MusicRepository.seeds.collectAsState()
+-    val seeds = remember(seedsAll, hidden) {
+-        seedsAll.filterNot { hidden.hidesArtist(it.name, it.browseId) }
+-            .map { it.copy(top = hidden.songs(it.top), radio = hidden.songs(it.radio)) }
+-    }
+-    val mixes = rememberHomeDerived("mixes", records, seeds, hidden, initial = emptyList()) {
+-        com.opentune.data.reco.HomeSeed.mixes(com.opentune.data.history.DailyMixes.build(records, hidden = hidden), seeds, records.size)
+-    }
+-    // One mix for each genre played most, from the artists' genres as they're learnt; the most
+-    // played artists are looked up first, a few at a time, and kept.
+     val artistGenres by com.opentune.data.metadata.ArtistGenres.genres.collectAsState()
+-    // Kept as made for twelve hours (see MixSnapshots): playing a song or coming back to Home
+-    // shows the same mixes in the same order. Made again once they're older, or when a genre
+-    // turns up that has no mix yet.
+-    val savedGenreMixes by com.opentune.data.history.MixSnapshots.mixes(com.opentune.data.history.MixSnapshots.GENRES).collectAsState()
+-    LaunchedEffect(records.size / 10, artistGenres.size) {
+-        val built = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+-            com.opentune.data.history.GenreMixes.build(records, { artistGenres[com.opentune.data.metadata.ArtistGenres.key(it)] }, hidden = hidden)
+-        }
+-        val key = com.opentune.data.history.MixSnapshots.GENRES
+-        if (built.isNotEmpty() && com.opentune.data.history.MixSnapshots.due(key, built.map { it.id })) {
+-            com.opentune.data.history.MixSnapshots.save(key, built)
+-        }
+-    }
+-    // A song or artist hidden since stays out straight away.
+-    val genreMixes = remember(savedGenreMixes, hidden) {
+-        savedGenreMixes.mapNotNull { m -> hidden.songs(m.songs).takeIf { it.size >= 6 }?.let { m.copy(songs = it) } }
+-    }
+-    // The artists picked at the welcome count too, so a new install has genres from the start.
+-    val followed by com.opentune.data.releases.NewReleases.followed.collectAsState()
+-    LaunchedEffect(records.firstOrNull()?.artist, hidden, followed.size) {
+-        // Over the whole history, so off the main thread, as the derived rows are.
+-        val ask = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+-            val top = hidden.records(records).groupBy { com.opentune.data.history.Wrapped.mainArtist(it.artist) }
+-                .filterKeys { it.isNotBlank() }.toList().sortedByDescending { it.second.size }.take(GENRE_ARTISTS).map { it.first }
+-            val picked = followed.sortedByDescending { it.followedAt }.map { it.name }.filterNot { hidden.hidesArtist(it) }
+-            (hidden.records(records.take(12)).map { com.opentune.data.history.Wrapped.mainArtist(it.artist) } + top + picked).filter { it.isNotBlank() }.distinct()
+-        }
+-        if (ask.isNotEmpty()) com.opentune.data.metadata.ArtistGenres.learn(ask)
+-    }
+-    // The daylist, turning over with the part of the day: checked every few minutes, rebuilt
+-    // only when the part changes.
+-    var daylistPart by remember { mutableStateOf(com.opentune.data.history.Daylist.partAt(System.currentTimeMillis())) }
+-    LaunchedEffect(Unit) {
+-        while (true) {
+-            kotlinx.coroutines.delay(5 * 60_000L)
+-            daylistPart = com.opentune.data.history.Daylist.partAt(System.currentTimeMillis())
+-        }
+-    }
+-    val daylist = rememberHomeDerived("daylist", records, artistGenres, hidden, daylistPart, initial = null) {
+-        com.opentune.data.history.Daylist.build(records, { artistGenres[com.opentune.data.metadata.ArtistGenres.key(it)] }, hidden = hidden)
+-    }
+-    // Discover: songs not played yet from the radios of each genre's favourites, made once a day.
+-    // While history is short, the welcome's artists' top songs stand in as each genre's favourites.
+-    val discoverMixes by com.opentune.data.reco.GenreDiscover.mixes.collectAsState()
+-    val discoverSeeds = rememberHomeDerived("discoverSeeds", records, artistGenres, hidden, seeds, initial = LinkedHashMap()) {
+-        val genreOf = { a: String -> artistGenres[com.opentune.data.metadata.ArtistGenres.key(a)] }
+-        val fromHistory = linkedMapOf<String, List<com.opentune.data.model.Song>>()
+-        val recent = hidden.records(records.take(45)).distinctBy { it.videoId }
+-        recent.groupBy { genreOf(com.opentune.data.history.Wrapped.mainArtist(it.artist)) }
+-            .entries.sortedByDescending { it.value.size }.forEach { (genre, songs) ->
+-                if (genre != null && songs.size >= 2) fromHistory[genre] = songs.take(3).map { it.toSong() }
+-            }
+-        com.opentune.data.history.GenreMixes.favourites(records, genreOf, hidden).forEach { (genre, songs) ->
+-            if (genre !in fromHistory) fromHistory[genre] = songs
+-        }
+-        if (com.opentune.data.reco.HomeSeed.isShort(records.size)) {
+-            seeds.forEach { a ->
+-                val g = genreOf(a.name) ?: return@forEach
+-                fromHistory[g] = (fromHistory[g].orEmpty() + a.top).distinctBy { it.videoId }
+-            }
++    var historyOpen by remember { mutableStateOf(false) }
++    var turn by remember { mutableStateOf(0) }
++    val refreshHome: () -> Unit = { turn++ }
++    val refreshing = false
++    val eligible = rememberHomeDerived("eligible", records, hidden, disliked, hideExplicit, initial = emptyList()) {
++        hidden.records(records).filter { it.videoId !in disliked && (!hideExplicit || it.explicit != true) &&
++            (it.fromAccount || it.listenedMs == 0L || it.listenedMs >= 15_000L) }
++    }
++    val recents = rememberHomeDerived("recentHome", records, hidden, hideExplicit, initial = emptyList()) {
++        ContentFilter.songs(History.recents(hidden.records(records), 100), hideExplicit)
++    }
++    val favorites = rememberHomeDerived("likedHome", likes, hidden, disliked, hideExplicit, initial = emptyList()) {
++        hidden.songs(ContentFilter.songs(likes.map { it.toSong() }, hideExplicit)).filterNot { it.videoId in disliked }
++    }
++    LaunchedEffect(eligible.firstOrNull()?.artist, favorites.firstOrNull()?.artist, turn) {
++        val artists = (eligible.take(80).map { it.artist } + favorites.take(40).map { it.artist })
++            .map { com.opentune.data.history.Wrapped.mainArtist(it) }.filter { it.isNotBlank() }.distinct().take(GENRE_ARTISTS)
++        if (artists.isNotEmpty()) com.opentune.data.metadata.ArtistGenres.learn(artists)
++    }
++    val picks = rememberHomeDerived("localPicks", eligible, favorites, artistGenres, turn, initial = emptyList<ShelfItem>()) {
++        val recent = eligible.take(600)
++        val songs = (recent.map { it.toSong() } + favorites).distinctBy { it.videoId }.associateBy { it.videoId }
++        val genres = songs.mapValues { (_, song) ->
++            val artist = com.opentune.data.history.Wrapped.mainArtist(song.artist)
++            artistGenres[com.opentune.data.metadata.ArtistGenres.key(artist)]
+         }
+-        fromHistory
++        com.opentune.data.history.HomePicks.rank(recent.map { it.videoId }, favorites.map { it.videoId }, genres, turn)
++            .mapNotNull { songs[it] }.map { ShelfItem(it.title, it.artist, it.thumbnailUrl, it.videoId, null, it.isExplicit == true, it.isVideo) }
+     }
+-    LaunchedEffect(discoverSeeds.keys.toList()) {
+-        if (discoverSeeds.isEmpty()) return@LaunchedEffect
+-        val liked = com.opentune.data.library.LibraryStore.liked.value
+-        val (played, known) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+-            (records.mapTo(HashSet()) { it.videoId } + liked.map { it.videoId }) to
+-                (records.mapTo(HashSet()) { com.opentune.data.history.Wrapped.mainArtist(it.artist) } + followed.map { it.name })
+-        }
+-        com.opentune.data.reco.GenreDiscover.refresh(
+-            discoverSeeds, played, hidden,
+-            { a -> com.opentune.data.metadata.ArtistGenres.genreOf(a) }, known,
+-        ) { com.opentune.data.reco.Recommendations.youtube(it.videoId) }
++    val speedDial = picks.take(24)
++    androidx.compose.runtime.SideEffect { SpeedDialItems.items = speedDial }
++    val featured = picks.take(6)
++    val mixes = rememberHomeDerived("familiarMixes", eligible, initial = emptyList()) {
++        com.opentune.data.history.DailyMixes.build(eligible)
+     }
+-    val discover = remember(discoverMixes, hidden) {
+-        discoverMixes.mapNotNull { m -> hidden.songs(m.songs).takeIf { it.size >= 6 }?.let { m.copy(songs = it) } }
++    val genreMixes = rememberHomeDerived("familiarGenres", eligible, artistGenres, initial = emptyList()) {
++        com.opentune.data.history.GenreMixes.build(eligible, { artistGenres[com.opentune.data.metadata.ArtistGenres.key(it)] })
+     }
+-    // Spotify's own mixes for the listener, when Spotify is connected (see SpotifySync).
+-    val spotifyConnected = false
+-    val spotifyMixesAll by com.opentune.data.spotify.SpotifySync.mixes.collectAsState()
+-    val spotifyMixes = remember(spotifyMixesAll, hidden, spotifyConnected, ui.spotifyMixes) {
+-        if (!spotifyConnected || !ui.spotifyMixes) emptyList()
+-        else spotifyMixesAll.mapNotNull { m ->
+-            val songs = hidden.songs(m.songs.map { it.toSong() })
+-            if (songs.size < 6) null else com.opentune.data.history.DailyMixes.Mix("spotify:${m.id}", m.name, m.readableDescription, songs)
+-        }
+-    }
+-    val signedIn by AccountStore.signedIn.collectAsState()
+-    val savedAccounts by AccountStore.accounts.collectAsState()
+-    val listeningAs by AccountStore.listeningAs.collectAsState()
+-    // Each profile an account listens as (Settings › Listen as) has its own recommendations too.
+-    val homeAccount = Triple(signedIn, savedAccounts.firstOrNull { it.active }?.id, listeningAs)
+-    // Switching between two signed-in accounts must refresh recommendations too.
+-    var seenAccount by remember { mutableStateOf(homeAccount) }
+-    LaunchedEffect(homeAccount) {
+-        if (homeAccount != seenAccount) {
+-            seenAccount = homeAccount
+-            MusicRepository.refreshHomeRecommendations()
+-            loader.reload(keepContent = true)
+-        }
++    val daylist = rememberHomeDerived("familiarDay", eligible, artistGenres, turn, initial = null) {
++        com.opentune.data.history.Daylist.build(eligible, { artistGenres[com.opentune.data.metadata.ArtistGenres.key(it)] }, hidden = hidden)
+     }
+ 
+     val page = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+@@ -367,23 +213,6 @@ fun HomeScreen(
+ 
+     // Which rows are on, and the order of the ones below Home's top (see homeOrder).
+     val on = runtime.sections.filter { it.enabled }.associateBy { it.id }
+-    val showsCommunity = "featured-playlists" in on &&
+-            com.opentune.data.config.HomeDismissals.showsPlaylists(runtime.playlists.map { it.id }, closedPlaylists)
+-    val personal = buildList {
+-        if ("mixes" in on && mixes.isNotEmpty()) add(com.opentune.data.reco.HomeLayout.Personal("mixes", 1.0))
+-        if ("mixes" in on && genreMixes.isNotEmpty()) add(com.opentune.data.reco.HomeLayout.Personal("genres", 0.9))
+-        if ("mixes" in on && discover.isNotEmpty()) add(com.opentune.data.reco.HomeLayout.Personal("discover", 0.8))
+-        if ("spotify-mixes" in on && spotifyMixes.isNotEmpty()) add(com.opentune.data.reco.HomeLayout.Personal("spotify", 0.7))
+-        if (showsCommunity) add(com.opentune.data.reco.HomeLayout.Personal("community", 0.3))
+-    }
+-    val shelves = if ("recommendations" in on && state is UiState.Success) (if (ui.liteMode) feed.cards.take(LITE_SHELVES) else feed.cards) else emptyList()
+-    val order = homeOrder(personal, shelves, shuffleTurn)
+-    // Shelves without repeats, in the order they're shown: a card already higher up is left off.
+-    val shownShelves = remember(order, shelves) {
+-        val ids = order.filter { it.startsWith(SHELF_ID) && shelves.getOrNull(it.removePrefix(SHELF_ID).toIntOrNull() ?: -1) != null }
+-        val clean = com.opentune.data.reco.HomeLayout.withoutRepeats(ids.map { shelves[it.removePrefix(SHELF_ID).toInt()] })
+-        ids.zip(clean).toMap()
+-    }
+     val aura by com.opentune.ui.aura.Aura.prefs.collectAsState()
+     if (aura.motion) {
+         val current = player?.currentSong?.collectAsState()?.value
+@@ -394,32 +223,7 @@ fun HomeScreen(
+                 preview = null
+             }
+         }
+-        val visualItems = remember(current, featured, speedDial, first, more, freshPicks, hidden, hideExplicit, records, artistGenres, discover) {
+-            val now = current?.takeUnless { hidden.hides(it) || (hideExplicit && it.isExplicit == true) }?.let { ShelfItem(it.title,it.artist,it.thumbnailUrl,it.videoId,null,it.isExplicit == true,it.isVideo) }
+-            fun artist(name: String) = com.opentune.data.history.Wrapped.mainArtist(name)
+-            fun genre(name: String) = artistGenres[com.opentune.data.metadata.ArtistGenres.key(artist(name))]
+-            val recent = hidden.records(records.take(60)).distinctBy { it.videoId }.take(24)
+-            val taste = recent.mapNotNull { genre(it.artist) }.groupingBy { it }.eachCount()
+-            val played = records.take(250).groupingBy { it.videoId }.eachCount()
+-            val seeds = recent.take(8).map { artist(it.artist) }.toSet()
+-            val newTracks = discover.flatMap { it.songs }.map {
+-                ShelfItem(it.title, it.artist, it.thumbnailUrl, it.videoId, null, it.isExplicit == true, it.isVideo)
+-            }
+-            val pool = (newTracks + freshPicks?.items.orEmpty() + featured + speedDial + withoutPodcasts(first + more, true).flatMap { it.items })
+-                .filter { it.thumbnailUrl != null && (it.videoId != null || it.browseId != null) && (!hideExplicit || !it.explicit) }
+-                .filter { it.videoId != now?.videoId || it.videoId == null }
+-                .filter { it.toSong()?.let(hidden::hides) != true }
+-                .distinctBy { it.videoId ?: it.browseId }
+-                .sortedByDescending { item ->
+-                    val plays = played[item.videoId] ?: 0
+-                    val matches = genre(item.subtitle)?.let { taste[it] } ?: 0
+-                    minOf(matches, 5) * 3 + (if (plays == 0) 9 else -minOf(plays, 8)) +
+-                        (if (artist(item.subtitle) in seeds) 2 else 0)
+-                }
+-            val seenArtists = mutableSetOf<String>()
+-            val (varied, rest) = pool.partition { it.videoId == null || seenArtists.add(artist(it.subtitle)) }
+-            (listOfNotNull(now) + varied + rest).take(100)
+-        }
++        val visualItems = picks
+         com.opentune.ui.components.MarkRefreshBox(isRefreshing = refreshing, onRefresh = refreshHome, modifier = Modifier.fillMaxSize()) {
+             LazyColumn(state = listState, contentPadding = contentPadding, modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars).testTag("melune-home-feed")) {
+                 item(key="aura-header") { Row(Modifier.fillMaxWidth().padding(start=16.dp,end=16.dp,top=8.dp,bottom=8.dp),verticalAlignment=Alignment.CenterVertically) {
+@@ -434,8 +238,8 @@ fun HomeScreen(
+                 itemsIndexed(groups, key={i,_ -> "comic:$i"}) { i,group ->
+                     com.opentune.ui.aura.ComicPage(group,player,!covered&&kotlin.math.abs(listState.firstVisibleItemIndex-(i+1))<=1&&!listState.isScrollInProgress,intro=i==0,onClick={ item -> if(item.videoId!=null) preview=item; if(player!=null&&item.videoId!=null&&item.videoId==current?.videoId)player.togglePlayPause() else onItemClick(item) })
+                 }
+-                if(visualItems.isEmpty()) item { if(state is UiState.Error) ErrorState((state as UiState.Error).message,onRetry={loader.reload()}) else ShelfPlaceholder() }
+-                val allMixes = (discover + genreMixes + mixes).take(12)
++                if (visualItems.isEmpty()) item { EmptyPicks() }
++                val allMixes = if ("mixes" in on) (genreMixes + mixes).take(12) else emptyList()
+                 if(allMixes.isNotEmpty()) item { LazyRow(contentPadding=PaddingValues(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                     itemsIndexed(allMixes) { _,mix ->
+                         val art = mix.songs.firstOrNull()?.thumbnailUrl
+@@ -489,66 +293,26 @@ fun HomeScreen(
+                         Icon(ImageVector.vectorResource(AppIcons.History), "Recently played", Modifier.size(22.dp))
+                     }
+                 }
+-                val title = runtime.title("quick-picks", "Quick picks")
+-                val picks = freshPicks ?: feed.quickPicks
+-                // Quick picks sits at Home's top: no Poster hairline above it.
+-                // A loading row only when there's nothing to show yet: the picks on hand stay up
+-                // while Home refreshes behind them (on opening, after a listen, on a pull).
+-                if (picks == null && (refreshing || picksPending)) SongRowPlaceholder()
+-                else if (picks != null) QuickPicks(picks.copy(title = title, subtitle = ""), onItemClick, historyAction, rule = false)
++                val title = "Your picks"
++                if (picks.isNotEmpty()) QuickPicks(HomeShelf(title, picks), onItemClick, historyAction, rule = false)
+                 else SectionHeader(title, action = historyAction, rule = false)
+             }
+-            order.forEach { id ->
+-                when {
+-                    id == "mixes" -> item(key = "mixes") {
+-                        val seededOnly = mixes.all { it.id.startsWith("seed:") }
+-                        MixesShelf(mixes, actions, if (seededOnly) "From the artists you follow, until you've played more" else MIXES_LINE,
+-                            title = runtime.title("mixes", "Made for you today"), onPlay = { com.opentune.data.reco.HomeEngagement.record("mixes") })
+-                    }
+-                    id == "genres" -> item(key = "genre-mixes") {
+-                        MixesShelf(genreMixes, actions, GENRE_MIXES_LINE, title = "Your genres", onPlay = { com.opentune.data.reco.HomeEngagement.record("genres") })
+-                    }
+-                    id == "discover" -> item(key = "discover-mixes") {
+-                        MixesShelf(discover, actions, DISCOVER_LINE, title = "Discover by genre", onPlay = { com.opentune.data.reco.HomeEngagement.record("discover") })
+-                    }
+-                    id == "spotify" -> item(key = "spotifyMixes") {
+-                        MixesShelf(spotifyMixes, actions, "Spotify's mixes for you, from your likes and listening there",
+-                            title = runtime.title("spotify-mixes", "Made for you on Spotify"), onPlay = { com.opentune.data.reco.HomeEngagement.record("spotify") })
+-                    }
+-                    id == "community" -> item(key = "featured-playlists") {
+-                        HomeShelfView(HomeShelf(runtime.title("featured-playlists", "From the community"), runtime.playlists.map {
+-                            ShelfItem(it.title, "Melune picks", it.artwork, null, it.browseId)
+-                        }), { item -> com.opentune.data.reco.HomeEngagement.record("community"); onItemClick(item) },
+-                            songRows = false, covers = covers, coverKey = "featured-playlists", action = {
+-                                // Closed until a playlist is added that wasn't there now.
+-                                IconButton(onClick = { com.opentune.data.config.HomeDismissals.dismissPlaylists(runtime.playlists.map { it.id }) }, modifier = Modifier.size(48.dp)) {
+-                                    Icon(ImageVector.vectorResource(AppIcons.Close), "Dismiss", Modifier.size(22.dp))
+-                                }
+-                            })
+-                    }
+-                    id.startsWith(SHELF_ID) -> {
+-                        val i = id.removePrefix(SHELF_ID).toIntOrNull() ?: return@forEach
+-                        val shelf = shownShelves[id] ?: return@forEach
+-                        item(key = "shelf:$i:${shelf.title}", contentType = "cards") {
+-                            HomeShelfView(shelf, { item ->
+-                                com.opentune.data.reco.HomeEngagement.record(com.opentune.data.reco.HomeEngagement.shelfKey(shelf.title))
+-                                onItemClick(item)
+-                            }, songRows = false, covers = covers, coverKey = "shelf:$i")
+-                        }
+-                    }
+-                }
++            if (picks.isEmpty()) item { EmptyPicks() }
++            if ("mixes" in on && genreMixes.isNotEmpty()) item(key = "genres") {
++                MixesShelf(genreMixes, actions, GENRE_MIXES_LINE, title = "Your genres")
+             }
+-            if ("recommendations" in on) when (val st = state) {
+-                is UiState.Loading -> items(3) { ShelfPlaceholder() }
+-                is UiState.Error -> item(key = "error") {
+-                    ErrorState(st.message, onRetry = { loader.reload() }, modifier = Modifier.padding(top = 24.dp))
+-                }
+-                else -> Unit
++            if ("mixes" in on && mixes.isNotEmpty()) item(key = "mixes") {
++                MixesShelf(mixes, actions, MIXES_LINE, title = "Made for you today")
+             }
+         }
+     }
+ }
+ 
++@Composable
++private fun EmptyPicks() {
++    Text("Play or like a song to start your Home mix. Find music in Search.", Modifier.padding(24.dp))
++}
++
+ /**
+  * Recently played, from this device's history: a paged list four rows deep,
+  * or a row of covers. The choice is remembered.
+diff --git a/core/src/main/java/com/opentune/data/history/HomePicks.kt b/core/src/main/java/com/opentune/data/history/HomePicks.kt
+new file mode 100644
+index 0000000..df13716
+--- /dev/null
++++ b/core/src/main/java/com/opentune/data/history/HomePicks.kt
+@@ -0,0 +1,23 @@
++package com.opentune.data.history
++
++object HomePicks {
++    /** Only plays (newest first) and explicit likes grant eligibility. */
++    fun rank(plays: List<String>, likes: List<String>, genres: Map<String, String?>, turn: Int = 0): List<String> {
++        val counts = plays.groupingBy { it }.eachCount()
++        val liked = likes.toSet()
++        val signals = plays.take(30).mapIndexedNotNull { index, id ->
++            genres[id]?.takeIf { it.isNotBlank() }?.let { it to (30 - index) }
++        }
++        val weights = signals.groupBy({ it.first }, { it.second }).mapValues { it.value.sum() }
++        val strongest = weights.values.maxOrNull() ?: 1
++        val ranked = (plays + likes).distinct().withIndex().sortedByDescending { (index, id) ->
++            val affinity = (weights[genres[id]] ?: 0) * 45 / strongest
++            val favorite = if (id in liked) 30 else 0
++            val replay = minOf(counts[id] ?: 0, 5) * 4
++            val recent = (15 - index).coerceAtLeast(0)
++            val variety = if (turn == 0) 0 else Math.floorMod(id.hashCode() * turn, 12)
++            affinity + favorite + replay + recent + variety
++        }.map { it.value }
++        return ranked.take(100)
++    }
++}
+diff --git a/core/src/main/java/com/opentune/data/together/ConnectionPlayer.kt b/core/src/main/java/com/opentune/data/together/ConnectionPlayer.kt
+index 43095e3..72d838a 100644
+--- a/core/src/main/java/com/opentune/data/together/ConnectionPlayer.kt
++++ b/core/src/main/java/com/opentune/data/together/ConnectionPlayer.kt
+@@ -13,6 +13,7 @@ internal class ConnectionPlayer(private val c: PlayerConnection) : RoomPlayer {
+     override val playWhenReady get() = c.playWhenReady
+     override val isBuffering get() = c.isBuffering
+     override val seeks get() = c.seeks
++    override fun durationOf(id: String) = c.durationOf.value.takeIf { it.first == id }?.second ?: 0L
+     override fun currentPositionMs() = c.currentPositionMs()
+     override fun setRate(rate: Float) = c.setSyncRate(rate)
+     override fun play() = c.play()
+diff --git a/core/src/main/java/com/opentune/data/together/Messages.kt b/core/src/main/java/com/opentune/data/together/Messages.kt
+index 81beb76..a65311c 100644
+--- a/core/src/main/java/com/opentune/data/together/Messages.kt
++++ b/core/src/main/java/com/opentune/data/together/Messages.kt
+@@ -72,6 +72,7 @@ sealed interface Msg {
+         val members: List<Member> = emptyList(),
+         /** Guests may control playback, not only add songs. */
+         val open: Boolean = false,
++        val durationMs: Long = 0,
+     ) : Msg
+ 
+     /** The host closed the room. */
+diff --git a/core/src/main/java/com/opentune/data/together/Nostr.kt b/core/src/main/java/com/opentune/data/together/Nostr.kt
+index f92cb64..0215415 100644
+--- a/core/src/main/java/com/opentune/data/together/Nostr.kt
++++ b/core/src/main/java/com/opentune/data/together/Nostr.kt
+@@ -119,12 +119,13 @@ class RelayPool(
+     private val urls: List<String>,
+     /** Every filter goes in the one subscription: an event matching any of them comes. */
+     private val filters: List<JsonObject>,
++    private val jam: Boolean = false,
+ ) : RoomTransport {
+-    constructor(urls: List<String>, filter: JsonObject) : this(urls, listOf(filter))
++    constructor(urls: List<String>, filter: JsonObject, jam: Boolean = false) : this(urls, listOf(filter), jam)
+ 
+     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+     private val client: OkHttpClient = Http.client.newBuilder()
+-        .pingInterval(25, TimeUnit.SECONDS)
++        .pingInterval(if (jam) 8L else 25L, TimeUnit.SECONDS)
+         .readTimeout(0, TimeUnit.MILLISECONDS)
+         .build()
+     private val json = Json { ignoreUnknownKeys = true }
+@@ -174,7 +175,7 @@ class RelayPool(
+             synchronized(open) { open -= url; _connected.value = open.size }
+             if (closed) break
+             val woken = kotlinx.coroutines.withTimeoutOrNull(backoff) { wakeups.first() } != null
+-            backoff = if (woken) 2_000L else (backoff * 2).coerceAtMost(60_000L)
++            backoff = if (woken) 2_000L else (backoff * 2).coerceAtMost(if (jam) 6_000L else 60_000L)
+         }
+     }
+ 
+@@ -201,6 +202,12 @@ class RelayPool(
+     }
+ 
+     /** The device is back in use (its screen on): relays dropped meanwhile are tried again now. */
++    fun networkChanged() {
++        if (closed) return
++        synchronized(sockets) { sockets.values.toList() }.forEach { it.cancel() }
++        wake()
++    }
++
+     override fun wake() {
+         wakeups.tryEmit(Unit)
+     }
+diff --git a/core/src/main/java/com/opentune/data/together/RoomSession.kt b/core/src/main/java/com/opentune/data/together/RoomSession.kt
+index 9b02864..ae93af3 100644
+--- a/core/src/main/java/com/opentune/data/together/RoomSession.kt
++++ b/core/src/main/java/com/opentune/data/together/RoomSession.kt
+@@ -35,6 +35,7 @@ internal interface RoomPlayer {
+     val isBuffering: StateFlow<Boolean>
+     /** Fires when the position is moved by hand. */
+     val seeks: SharedFlow<Unit>
++    fun durationOf(id: String): Long = 0L
+     fun currentPositionMs(): Long
+     /** Plays a touch faster or slower than normal; 1 is normal. */
+     fun setRate(rate: Float)
+@@ -77,8 +78,8 @@ private const val TALK_QUIET_MS = 3_000L
+ /** How often a guest says it's still here. Anything else it sends counts too. */
+ private const val HERE_MS = 10_000L
+ /** A guest not heard from for this long has gone: several check-ins, all lost. */
+-private const val MEMBER_TIMEOUT_MS = 45_000L
+-private const val HOST_TIMEOUT_MS = 25_000L
++private const val MEMBER_TIMEOUT_MS = 180_000L
++private const val HOST_TIMEOUT_MS = 8_000L
+ private const val MAX_CHAT = 100
+ private const val TAG = "Together"
+ /**
+@@ -161,6 +162,9 @@ internal class RoomSession(
+     private var hostKey: String? = null
+     private var last: Msg.State? = null
+     private var lastAt = 0L
++    private var loadingId: String? = null
++    private var retryAfter = 0L
++    private var appliedSeq = -1L
+     private var offset = 0L
+     private var bestRtt = Long.MAX_VALUE
+     private var settleUntil = 0L
+@@ -177,7 +181,31 @@ internal class RoomSession(
+     fun start() {
+         update { it.copy(myId = me) }
+         pool.start()
+-        jobs += main.launch { pool.connected.collect { n -> update { it.copy(relays = n, phase = if (it.phase == Phase.Connecting && n > 0) (if (hosting) Phase.Live else Phase.FindingHost) else it.phase) } } }
++        jobs += main.launch {
++            var online = false
++            pool.connected.collect { n ->
++                update { room ->
++                    val phase = when {
++                        room.phase == Phase.Ended -> Phase.Ended
++                        hosting -> if (n > 0) Phase.Live else Phase.Connecting
++                        n == 0 && last != null -> Phase.LostHost
++                        n > 0 && room.phase == Phase.Connecting -> Phase.FindingHost
++                        else -> room.phase
++                    }
++                    room.copy(relays = n, phase = phase)
++                }
++                if (n == 0) setRate(1f)
++                if (n > 0 && !online) {
++                    if (hosting) sendState()
++                    else if (last != null) {
++                        bestRtt = Long.MAX_VALUE
++                        send(Msg.Ping(System.currentTimeMillis()))
++                        send(Msg.Hello(myName))
++                    }
++                }
++                online = n > 0
++            }
++        }
+         // Opening a message is AES and JSON (and, the first time, the room
+         // key's derivation): done off the main thread, handled on it in order.
+         jobs += main.launch {
+@@ -293,6 +321,7 @@ internal class RoomSession(
+                     kotlin.math.abs(pos - targetPosition(sent, now, 0)) > 2_000
+                 if (jumped || now - lastSentLocal > HEARTBEAT_MS) sendState()
+                 if (requests.values.removeAll { now - it.lastSeen > REQUEST_TIMEOUT_MS }) update { it.copy(requests = requestList()) }
++                if (pool.connected.value == 0) continue
+                 val gone = members.filterValues { now - it.lastSeen > memberTimeoutMs }
+                 if (gone.isNotEmpty()) {
+                     gone.forEach { (id, m) -> members.remove(id); dropped[id] = m.name }
+@@ -392,6 +421,7 @@ internal class RoomSession(
+             next = upcoming,
+             members = memberList(),
+             open = open,
++            durationMs = track?.let { p.durationOf(it.id) } ?: 0L,
+         )
+         lastSent = s
+         lastSentLocal = System.currentTimeMillis()
+@@ -521,10 +551,12 @@ internal class RoomSession(
+                 val r = state.value ?: continue
+                 if (r.phase == Phase.Live && System.currentTimeMillis() - lastAt > HOST_TIMEOUT_MS) {
+                     update { it.copy(phase = Phase.LostHost) }
+-                    notice("Lost touch with the host")
++                    pool.wake()
++                    bestRtt = Long.MAX_VALUE
++                    send(Msg.Ping(System.currentTimeMillis()))
+                     setRate(1f)
+                 }
+-                if (r.phase == Phase.Live) last?.let { follow(it, fresh = false) }
++                if (state.value?.phase == Phase.Live) last?.let { follow(it, fresh = false) }
+             }
+         }
+     }
+@@ -552,6 +584,15 @@ internal class RoomSession(
+                 if (hostKey == null) hostKey = from
+                 if (from != hostKey) return
+                 if ((last?.seq ?: -1) >= msg.seq) return
++                if (bestRtt == Long.MAX_VALUE) {
++                    // Use receipt time until the first round trip calibrates the clocks.
++                    offset = msg.at - now
++                } else if (now + offset - msg.at > HOST_TIMEOUT_MS) return
++                if (state.value?.phase == Phase.LostHost) {
++                    localUntil = 0L
++                    settleUntil = 0L
++                    loadingId = null
++                }
+                 val first = last == null
+                 val before = last?.members?.map { it.id }?.toSet()
+                 last = msg
+@@ -577,7 +618,7 @@ internal class RoomSession(
+             }
+             is Msg.Pong -> if (from == hostKey && msg.to == me) {
+                 val rtt = now - msg.c
+-                if (rtt in 0..10_000 && rtt <= bestRtt + 50) {
++                if (rtt in 0..10_000 && (bestRtt == Long.MAX_VALUE || rtt <= bestRtt + 50)) {
+                     bestRtt = minOf(bestRtt, rtt)
+                     offset = clockOffset(msg.c, msg.h, now)
+                 }
+@@ -614,13 +655,25 @@ internal class RoomSession(
+             return
+         }
+         val target = targetPosition(s, now, offset)
++        // A snapshot describes only its own song. Never seek past its end or
++        // undo an automatic transition while the next host packet is in flight.
++        if (s.playing && s.durationMs > 0 && target >= s.durationMs) {
++            setRate(1f)
++            return
++        }
+         val current = p.currentSong.value?.videoId
+         if (current != track.id) {
+-            if (!fresh && now < settleUntil) return
++            if (!fresh && appliedSeq == s.seq) return
++            if (loadingId == track.id && now < retryAfter) return
++            if (s.playing && current != null && current == s.next.firstOrNull()?.id &&
++                s.durationMs > 0 && target >= s.durationMs - 1200L) return
++            loadingId = track.id
++            retryAfter = now + 5_000L
++            appliedSeq = s.seq
+             track.station?.let(Radio::played)
+             s.next.forEach { t -> t.station?.let(Radio::played) }
+             setRate(1f)
+-            val start = if (s.playing) target + seekLead else target
++            val start = if (s.playing) landing(target, s.durationMs) else target
+             val index = p.queue.value.indexOfFirst { it.videoId == track.id }
+             if (index >= 0) p.seekToItem(index, start)
+             else p.playAll(listOf(track.toSong()) + s.next.map { it.toSong() }, 0, false, "Listening together", start)
+@@ -629,9 +682,11 @@ internal class RoomSession(
+             if (!s.playing || holding) p.pause() else p.play()
+             return
+         }
++        loadingId = null
++        appliedSeq = s.seq
+         // Same song: keep what comes next the same, so the next song starts in step too.
+         val after = p.upNext.value.mapNotNull { p.queue.value.getOrNull(it)?.videoId }
+-        if (fresh && after.take(s.next.size) != s.next.map { it.id }) p.replaceUpcoming(s.next.map { it.toSong() })
++        if (fresh && after != s.next.map { it.id }) p.replaceUpcoming(s.next.map { it.toSong() })
+         if (holding) {
+             setRate(1f)
+             return
+@@ -648,7 +703,7 @@ internal class RoomSession(
+             when {
+                 kotlin.math.abs(drift) > DRIFT_MS -> {
+                     setRate(1f)
+-                    p.seekTo(target + seekLead)
++                    p.seekTo(landing(target, s.durationMs))
+                     settleUntil = now + SETTLE_MS
+                     measureSeek = true
+                 }
+@@ -659,10 +714,16 @@ internal class RoomSession(
+             setRate(1f)
+             if (p.playWhenReady.value) p.pause()
+             // Paused, a seek can't be heard, so line up exactly.
+-            if (kotlin.math.abs(p.currentPositionMs() - s.pos) > 100) p.seekTo(s.pos)
++            if (!p.isBuffering.value && (fresh || now >= settleUntil) && kotlin.math.abs(p.currentPositionMs() - s.pos) > 100) {
++                p.seekTo(s.pos)
++                settleUntil = now + SETTLE_MS
++            }
+         }
+     }
+ 
++    private fun landing(target: Long, duration: Long): Long =
++        if (duration > 0) (target + seekLead).coerceAtMost(duration - 1) else target + seekLead
++
+     /** Whether the host's [s] has caught up with what this phone is doing after a button press here. */
+     private fun agrees(s: Msg.State, now: Long): Boolean {
+         val p = player
+@@ -674,6 +735,16 @@ internal class RoomSession(
+     fun intercept(control: Control): Boolean {
+         if (hosting) return false
+         val r = state.value ?: return false
++        if (r.phase == Phase.LostHost && control == Control.PlayPause) {
++            holding = !player.playWhenReady.value
++            update { it.copy(holding = holding) }
++            if (holding) player.pause() else player.play()
++            return true
++        }
++        if (r.phase == Phase.LostHost) {
++            notice("Reconnecting to the Jam…")
++            return true
++        }
+         if (r.phase != Phase.Live) return false
+         if (r.open) {
+             // Done here at once, so the button answers like it does alone,
+@@ -724,6 +795,10 @@ internal class RoomSession(
+             return true
+         }
+         val r = state.value ?: return false
++        if (r.phase == Phase.LostHost) {
++            notice("Reconnecting to the Jam…")
++            return true
++        }
+         if (r.phase != Phase.Live) return false
+         when {
+             now && r.open -> {
+diff --git a/core/src/main/java/com/opentune/data/together/Together.kt b/core/src/main/java/com/opentune/data/together/Together.kt
+index 4a27848..ec266d2 100644
+--- a/core/src/main/java/com/opentune/data/together/Together.kt
++++ b/core/src/main/java/com/opentune/data/together/Together.kt
+@@ -93,7 +93,7 @@ object Together {
+         val inviteConsumed: Boolean = false,
+         val spacePoses: Map<String, SeenSpacePose> = emptyMap(),
+     ) {
+-        val following get() = !hosting && phase == Phase.Live
++        val following get() = !hosting && (phase == Phase.Live || phase == Phase.LostHost)
+     }
+ 
+     /** A playback control pressed on a guest's phone. */
+@@ -115,6 +115,7 @@ object Together {
+     private var player: RoomPlayer? = null
+     private var session: RoomSession? = null
+     private var emptyJamJob: Job? = null
++    private var networkWatcher: android.net.ConnectivityManager.NetworkCallback? = null
+     private var prefs: android.content.SharedPreferences? = null
+ 
+     private var appContext: Context? = null
+@@ -265,14 +266,33 @@ object Together {
+         prefs?.edit { putBoolean("picks_play_now", on) }
+     }
+ 
+-    fun attach(connection: PlayerConnection) {
+-        player = ConnectionPlayer(connection)
++    private var connection: PlayerConnection? = null
++    private var disconnectJob: Job? = null
++    private var owners = 0
++
++    fun acquirePlayer(context: Context): PlayerConnection {
++        disconnectJob?.cancel()
++        owners++
++        return connection ?: PlayerConnection(context.applicationContext).also {
++            connection = it
++            player = ConnectionPlayer(it)
++        }
+     }
+ 
+-    /** Leaves any room and lets go of the player, when the screen that owns it goes away. */
+-    fun detach() {
+-        leave()
+-        player = null
++    fun releasePlayer() {
++        if (--owners > 0) return
++        // Never keep recording while waiting for the UI to be recreated.
++        endCall()
++        stopVoice()
++        disconnectJob = main.launch {
++            if (session != null) delay(30_000L)
++            if (owners == 0) {
++                leave()
++                connection?.disconnect()
++                connection = null
++                player = null
++            }
++        }
+     }
+ 
+     /** The name last used in a room, to fill in next time. */
+@@ -304,7 +324,22 @@ object Together {
+             put("since", System.currentTimeMillis() / 1000 - 10)
+         }
+         val talk = TalkSink { id, _, cfg, frames, done -> if (!_talkMuted.value) voicePlayer?.talk(id, cfg, frames, done) }
+-        session = RoomSession(code, clean, hosting, p, RelayPool(RELAYS, filter), _room, ::notice, main, code.isJam || askToJoin, talk).also { it.start() }
++        val transport = RelayPool(RELAYS, filter, jam = true)
++        val connectivity = appContext?.getSystemService(android.net.ConnectivityManager::class.java)
++        if (connectivity != null) {
++            val watcher = object : android.net.ConnectivityManager.NetworkCallback() {
++                private var previous = connectivity.activeNetwork
++                override fun onAvailable(network: android.net.Network) {
++                    if (network != previous) transport.networkChanged()
++                    previous = network
++                }
++                override fun onLost(network: android.net.Network) {
++                    if (previous == network) previous = null
++                }
++            }
++            runCatching { connectivity.registerDefaultNetworkCallback(watcher) }.onSuccess { networkWatcher = watcher }
++        }
++        session = RoomSession(code, clean, hosting, p, transport, _room, ::notice, main, code.isJam || askToJoin, talk).also { it.start() }
+         if (hosting && code.isJam) {
+             val currentSession = session
+             emptyJamJob = main.launch {
+@@ -324,6 +359,10 @@ object Together {
+     }
+ 
+     fun leave() {
++        networkWatcher?.let { watcher ->
++            runCatching { appContext?.getSystemService(android.net.ConnectivityManager::class.java)?.unregisterNetworkCallback(watcher) }
++        }
++        networkWatcher = null
+         emptyJamJob?.cancel()
+         emptyJamJob = null
+         endCall()
+diff --git a/core/src/test/java/com/opentune/data/history/HomePicksTest.kt b/core/src/test/java/com/opentune/data/history/HomePicksTest.kt
+new file mode 100644
+index 0000000..fd134f4
+--- /dev/null
++++ b/core/src/test/java/com/opentune/data/history/HomePicksTest.kt
+@@ -0,0 +1,18 @@
++package com.opentune.data.history
++
++import org.junit.Assert.assertEquals
++import org.junit.Test
++
++class HomePicksTest {
++    private val genres = mapOf("a" to "Pop", "b" to "Pop", "favorite" to "Pop", "x" to "Rock", "unknown" to "Pop")
++
++    @Test fun favorsRecentGenresAndLikesButNeverAddsUnknownTracks() {
++        val result = HomePicks.rank(listOf("a", "b", "a", "x"), listOf("favorite", "b"), genres)
++        assertEquals(listOf("b", "favorite", "a", "x"), result)
++    }
++
++    @Test fun noCatalogFallbackOrDuplicateSongs() {
++        assertEquals(emptyList<String>(), HomePicks.rank(emptyList(), emptyList(), genres))
++        assertEquals(listOf("k"), HomePicks.rank(listOf("k", "k"), listOf("k"), emptyMap()))
++    }
++}
+diff --git a/core/src/test/java/com/opentune/data/together/RoomSessionTest.kt b/core/src/test/java/com/opentune/data/together/RoomSessionTest.kt
+index 401bd53..311854a 100644
+--- a/core/src/test/java/com/opentune/data/together/RoomSessionTest.kt
++++ b/core/src/test/java/com/opentune/data/together/RoomSessionTest.kt
+@@ -206,6 +206,45 @@ class RoomSessionTest {
+         return Triple(hostPlayer, guestPlayer, guest)
+     }
+ 
++    @Test fun reconnectAfterTrackChangeFollowsLivePosition() = runBlocking {
++        val hub = Hub()
++        val code = RoomCode.generateJam()
++        val online = MutableStateFlow(1)
++        val hostPlayer = FakePlayer()
++        val guestPlayer = FakePlayer()
++        val guestState = MutableStateFlow<Together.Room?>(Together.Room(code, false, "Ravi"))
++        val guestTransport = object : RoomTransport by hub.transport() {
++            override val connected = online
++            override fun publish(event: NostrEvent) = online.value == 0 || hub.flow.tryEmit(event)
++        }
++        val hostTransport = object : RoomTransport by hub.transport() {
++            override fun publish(event: NostrEvent) = online.value == 0 || hub.flow.tryEmit(event)
++        }
++        onThread {
++            hostPlayer.playAll(listOf(a, b, c), 0, false, null, 190_000)
++            val hostState = MutableStateFlow<Together.Room?>(Together.Room(code, true, "Asha"))
++            RoomSession(code, "Asha", true, hostPlayer, hostTransport, hostState, {}, scope, askToJoin = false).start()
++            RoomSession(code, "Ravi", false, guestPlayer, guestTransport, guestState, {}, scope).start()
++        }
++        waitFor("first song") { guestPlayer.currentSong.value == a }
++        onThread { online.value = 0 }
++        waitFor("session retained") { guestState.value?.phase == Together.Phase.LostHost }
++        onThread {
++            guestPlayer.skipNext()
++            hostPlayer.skipNext()
++            hostPlayer.seekTo(20_000)
++            hostPlayer.replaceUpcoming(emptyList())
++        }
++        delay(900)
++        assertEquals(b, guestPlayer.currentSong.value)
++        onThread { online.value = 1 }
++        waitFor("on B at the host position with no stale tail") {
++            guestState.value?.phase == Together.Phase.Live && guestPlayer.currentSong.value == b &&
++                guestPlayer.upNext.value.isEmpty() &&
++                abs(guestPlayer.currentPositionMs() - hostPlayer.currentPositionMs()) < DRIFT_MS
++        }
++    }
++
+     @Test fun aSmallDriftClosesWithoutASeek() = runBlocking {
+         val (hostPlayer, guestPlayer, _) = joined()
+         // Knock the guest 250 ms behind, as a slow phone or a hiccup would.
+diff --git a/fastlane/metadata/android/en-US/changelogs/69.txt b/fastlane/metadata/android/en-US/changelogs/69.txt
+new file mode 100644
+index 0000000..38df6e2
+--- /dev/null
++++ b/fastlane/metadata/android/en-US/changelogs/69.txt
+@@ -0,0 +1 @@
++Jam reconnects to live playback after network drops. Home opens directly from Library and prioritizes your favorite songs and recent genres.
