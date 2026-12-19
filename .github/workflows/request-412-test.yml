@@ -1,0 +1,20 @@
+name: Build signed Melune 4.1.2 test candidate
+on:
+  push:
+    branches: [dispatch/melune-4.1.2-test-70]
+permissions:
+  actions: write
+  contents: read
+jobs:
+  request:
+    if: github.event.created && github.repository == 'ejhay27/Melune'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Build signed APK without publishing OTA
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/ejhay27/Melune/git/ref/heads/release/melune-4.1.2 --jq .object.sha)" = '7ca95cdfc4625bed9c88c78a5790db9ca41634d8'
+          gh workflow run build-android.yml -R ejhay27/Melune --ref release/melune-4.1.2 -f publish=false
