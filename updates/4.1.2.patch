@@ -120,7 +120,7 @@ index b106c3c..84606c9 100644
      Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(top = 12.dp, bottom = 12.dp)) {
          if (items.isEmpty()) {
 diff --git a/app/src/main/java/com/opentune/ui/home/HomeScreen.kt b/app/src/main/java/com/opentune/ui/home/HomeScreen.kt
-index dce9070..1103628 100644
+index dce9070..4e3725e 100644
 --- a/app/src/main/java/com/opentune/ui/home/HomeScreen.kt
 +++ b/app/src/main/java/com/opentune/ui/home/HomeScreen.kt
 @@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.Spacer
@@ -140,15 +140,17 @@ index dce9070..1103628 100644
  import com.opentune.data.settings.AppSettings
  import com.opentune.ui.browse.SongActions
  import com.opentune.ui.components.SongRowPlaceholder
-@@ -117,6 +120,7 @@ fun HomeScreen(
+@@ -117,6 +120,9 @@ fun HomeScreen(
      /** Opens every Speed dial pick on a page of its own. */
      onOpenSpeedDial: () -> Unit = {},
      onOpenCircle: () -> Unit = {},
 +    loadTaste: suspend (HomeTaste, Boolean) -> MusicRepository.TasteCatalogue = MusicRepository::tasteCatalogue,
++    onlineState: kotlinx.coroutines.flow.StateFlow<Boolean> = com.opentune.data.DataPolicy.online,
++    cachedTaste: (HomeTaste) -> MusicRepository.TasteCatalogue? = MusicRepository::cachedTasteCatalogue,
  ) {
      val runtime by com.opentune.data.config.RemoteConfig.state.collectAsState()
      val ui by AppSettings.ui.collectAsState()
-@@ -130,10 +134,27 @@ fun HomeScreen(
+@@ -130,10 +136,38 @@ fun HomeScreen(
      var historyOpen by remember { mutableStateOf(false) }
      var turn by remember { mutableStateOf(0) }
      val refreshHome: () -> Unit = { turn++ }
@@ -157,29 +159,40 @@ index dce9070..1103628 100644
 +    val taste = ui.homeTaste?.takeIf { it.ready }
 +    val locale = MusicRepository.homeLocale()
 +    var catalogue by remember(taste, locale, hideExplicit) {
-+        mutableStateOf(taste?.let(MusicRepository::cachedTasteCatalogue))
++        mutableStateOf(taste?.let(cachedTaste))
 +    }
-+    var loadingPicks by remember(taste, locale, hideExplicit) { mutableStateOf(taste != null) }
-+    LaunchedEffect(taste, locale, hideExplicit, turn) {
++    val online by onlineState.collectAsState()
++    var waitingForConnection by remember(taste, locale, hideExplicit) { mutableStateOf(!online) }
++    var loadingPicks by remember(taste, locale, hideExplicit) { mutableStateOf(taste != null && online) }
++    LaunchedEffect(taste, locale, hideExplicit, turn, online) {
 +        if (taste == null) return@LaunchedEffect
++        if (!online) {
++            waitingForConnection = true
++            loadingPicks = false
++            return@LaunchedEffect
++        }
 +        loadingPicks = true
 +        try {
-+            val next = loadTaste(taste, turn > 0)
-+            if (next.hasSongs || catalogue == null) catalogue = next
++            val next = loadTaste(taste, turn > 0 || waitingForConnection)
++            // The repository already merges usable cached sources. Even an empty response
++            // must be applied if it confirms a formerly picked name is ambiguous.
++            if (next.hasSongs || next.ambiguousArtists.isNotEmpty() || catalogue == null) catalogue = next
++            waitingForConnection = false
 +        } finally {
 +            loadingPicks = false
 +        }
 +    }
 +    val refreshing = turn > 0 && loadingPicks
-+    val eligible = rememberHomeDerived("eligible", records, hidden, disliked, hideExplicit, taste, artistGenres, initial = emptyList()) {
++    val verified = taste?.let { HomeTastePicks.verifiedArtists(it, catalogue?.resolvedArtists.orEmpty()) }.orEmpty()
++    val eligible = rememberHomeDerived("eligible", records, hidden, disliked, hideExplicit, taste, artistGenres, verified, initial = emptyList()) {
          hidden.records(records).filter { it.videoId !in disliked && (!hideExplicit || it.explicit != true) &&
 -            (it.fromAccount || it.listenedMs == 0L || it.listenedMs >= 15_000L) }
 +            (it.fromAccount || it.listenedMs == 0L || it.listenedMs >= 15_000L) &&
-+            (taste == null || HomeTastePicks.matches(it.toSong(), taste, artistGenres)) }
++            (taste == null || HomeTastePicks.matches(it.toSong(), taste, artistGenres, verified)) }
      }
      val recents = rememberHomeDerived("recentHome", records, hidden, hideExplicit, initial = emptyList()) {
          ContentFilter.songs(History.recents(hidden.records(records), 100), hideExplicit)
-@@ -141,33 +162,35 @@ fun HomeScreen(
+@@ -141,33 +175,36 @@ fun HomeScreen(
      val favorites = rememberHomeDerived("likedHome", likes, hidden, disliked, hideExplicit, initial = emptyList()) {
          hidden.songs(ContentFilter.songs(likes.map { it.toSong() }, hideExplicit)).filterNot { it.videoId in disliked }
      }
@@ -204,6 +217,7 @@ index dce9070..1103628 100644
 +        if (taste == null) emptyList() else HomeTastePicks.rank(
 +            taste, catalogue?.favoriteSongs.orEmpty(), catalogue?.genreSongs.orEmpty(),
 +            favorites.take(80) + eligible.take(160).map { it.toSong() }, artistGenres, hidden, disliked, hideExplicit,
++            resolvedArtists = catalogue?.resolvedArtists.orEmpty(),
 +        ).map { ShelfItem(it.title, it.artist, it.thumbnailUrl, it.videoId, null, it.isExplicit == true, it.isVideo) }
      }
 +    val openTaste: () -> Unit = { com.opentune.data.Welcome.showAgain() }
@@ -211,7 +225,7 @@ index dce9070..1103628 100644
      androidx.compose.runtime.SideEffect { SpeedDialItems.items = speedDial }
      val featured = picks.take(6)
 +    val historyMatches: (Song) -> Boolean = { song ->
-+        taste != null && HomeTastePicks.matches(song, taste, artistGenres) &&
++        taste != null && HomeTastePicks.matches(song, taste, artistGenres, verified) &&
 +            song.videoId !in disliked && !hidden.hides(song) && (!hideExplicit || song.isExplicit != true)
 +    }
      val mixes = rememberHomeDerived("familiarMixes", eligible, initial = emptyList()) {
@@ -230,43 +244,55 @@ index dce9070..1103628 100644
  
      val page = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
      val app = LocalActivityLifecycle()
-@@ -238,7 +261,8 @@ fun HomeScreen(
+@@ -238,7 +275,8 @@ fun HomeScreen(
                  itemsIndexed(groups, key={i,_ -> "comic:$i"}) { i,group ->
                      com.opentune.ui.aura.ComicPage(group,player,!covered&&kotlin.math.abs(listState.firstVisibleItemIndex-(i+1))<=1&&!listState.isScrollInProgress,intro=i==0,onClick={ item -> if(item.videoId!=null) preview=item; if(player!=null&&item.videoId!=null&&item.videoId==current?.videoId)player.togglePlayPause() else onItemClick(item) })
                  }
 -                if (visualItems.isEmpty()) item { EmptyPicks() }
-+                if (visualItems.isEmpty()) item { EmptyPicks(loadingPicks, taste != null, refreshHome, openTaste) }
-+                else item(key = "taste") { TextButton(onClick = openTaste) { Text("Home preferences") } }
++                if (visualItems.isEmpty()) item { EmptyPicks(loadingPicks, online, taste != null, catalogue?.ambiguousArtists?.isNotEmpty() == true, refreshHome, openTaste) }
++                else item(key = "taste") { TasteStatus(online, catalogue?.ambiguousArtists?.isNotEmpty() == true, openTaste) }
                  val allMixes = if ("mixes" in on) (genreMixes + mixes).take(12) else emptyList()
                  if(allMixes.isNotEmpty()) item { LazyRow(contentPadding=PaddingValues(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
                      itemsIndexed(allMixes) { _,mix ->
-@@ -297,7 +321,8 @@ fun HomeScreen(
+@@ -297,7 +335,8 @@ fun HomeScreen(
                  if (picks.isNotEmpty()) QuickPicks(HomeShelf(title, picks), onItemClick, historyAction, rule = false)
                  else SectionHeader(title, action = historyAction, rule = false)
              }
 -            if (picks.isEmpty()) item { EmptyPicks() }
-+            if (picks.isEmpty()) item { EmptyPicks(loadingPicks, taste != null, refreshHome, openTaste) }
-+            else item(key = "taste") { TextButton(onClick = openTaste) { Text("Home preferences") } }
++            if (picks.isEmpty()) item { EmptyPicks(loadingPicks, online, taste != null, catalogue?.ambiguousArtists?.isNotEmpty() == true, refreshHome, openTaste) }
++            else item(key = "taste") { TasteStatus(online, catalogue?.ambiguousArtists?.isNotEmpty() == true, openTaste) }
              if ("mixes" in on && genreMixes.isNotEmpty()) item(key = "genres") {
                  MixesShelf(genreMixes, actions, GENRE_MIXES_LINE, title = "Your genres")
              }
-@@ -309,8 +334,18 @@ fun HomeScreen(
+@@ -309,8 +348,30 @@ fun HomeScreen(
  }
  
  @Composable
 -private fun EmptyPicks() {
 -    Text("Play or like a song to start your Home mix. Find music in Search.", Modifier.padding(24.dp))
-+private fun EmptyPicks(loading: Boolean, configured: Boolean, retry: () -> Unit, preferences: () -> Unit) {
++private fun EmptyPicks(loading: Boolean, online: Boolean, configured: Boolean, ambiguous: Boolean,
++    retry: () -> Unit, preferences: () -> Unit) {
 +    Column(Modifier.fillMaxWidth().padding(16.dp)) {
 +        Text(when {
 +            loading -> "Finding music for your Home…"
-+            configured -> "No matching music is available right now. Try again when you’re connected, or change your preferences."
-+            else -> "Choose a genre and favorite artists to personalize Home."
++            !configured -> "Choose a genre and favorite artists to personalize Home."
++            !online -> "Home will look for your recommendations when you’re back online."
++            ambiguous -> "An artist name matched more than one result. Choose the right artist in Home preferences."
++            else -> "No matching music is available right now."
 +        })
 +        Row {
-+            if (!loading && configured) TextButton(onClick = retry) { Text("Try again") }
++            if (!loading && online && configured) TextButton(onClick = retry) { Text("Try again") }
 +            TextButton(onClick = preferences) { Text("Home preferences") }
 +        }
++    }
++}
++
++@Composable
++private fun TasteStatus(online: Boolean, ambiguous: Boolean, preferences: () -> Unit) {
++    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
++        if (!online) Text("Showing saved recommendations. Streaming needs a connection.")
++        if (ambiguous) Text("An artist name matched more than one result. Choose the right artist in Home preferences.")
++        TextButton(onClick = preferences) { Text("Home preferences") }
 +    }
  }
  
@@ -310,10 +336,10 @@ index f0378d6..a157c8d 100644
                      NavRow("Check for updates", {
 diff --git a/app/src/main/java/com/opentune/ui/welcome/TasteSetupScreen.kt b/app/src/main/java/com/opentune/ui/welcome/TasteSetupScreen.kt
 new file mode 100644
-index 0000000..7faba29
+index 0000000..2b4f9e1
 --- /dev/null
 +++ b/app/src/main/java/com/opentune/ui/welcome/TasteSetupScreen.kt
-@@ -0,0 +1,185 @@
+@@ -0,0 +1,223 @@
 +package com.opentune.ui.welcome
 +
 +import androidx.activity.compose.BackHandler
@@ -327,6 +353,8 @@ index 0000000..7faba29
 +import androidx.compose.foundation.layout.imePadding
 +import androidx.compose.foundation.layout.padding
 +import androidx.compose.foundation.layout.safeDrawingPadding
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.shape.CircleShape
 +import androidx.compose.foundation.lazy.LazyColumn
 +import androidx.compose.foundation.lazy.items
 +import androidx.compose.material3.Button
@@ -356,6 +384,7 @@ index 0000000..7faba29
 +import com.opentune.data.reco.HomeTaste
 +import com.opentune.data.reco.TasteArtist
 +import com.opentune.data.reco.TasteGenre
++import com.opentune.ui.components.Artwork
 +import com.opentune.ui.theme.Text
 +import kotlinx.coroutines.CancellationException
 +import kotlinx.coroutines.delay
@@ -377,15 +406,16 @@ index 0000000..7faba29
 +    var query by rememberSaveable { mutableStateOf("") }
 +    val selectedGenre = TasteGenre.entries.firstOrNull { it.name == genre }
 +    val trimmed = query.trim()
-+    var popular by remember { mutableStateOf<List<TasteArtist>?>(null) }
-+    var search by remember(trimmed) { mutableStateOf<List<TasteArtist>?>(null) }
++    var popular by remember { mutableStateOf<List<TasteChoice>?>(null) }
++    var search by remember(trimmed) { mutableStateOf<List<TasteChoice>?>(null) }
 +    val canAdd = artists.size < HomeTaste.MAX_ARTISTS
++    val canSearch = canAdd || artists.any { it.catalogueId == null }
 +    val profile = selectedGenre?.let { HomeTaste(it, artists) }?.takeIf { it.ready }
 +
 +    LaunchedEffect(Unit) {
 +        popular = catalogueChoices {
 +            MusicRepository.popularArtists(Innertube.currentRegion)
-+                .artists.take(12).map { TasteArtist(it.name, it.browseId) }
++                .artists.take(12).map { TasteChoice(TasteArtist(it.name, it.browseId), thumbnail = it.thumbnailUrl) }
 +        }
 +    }
 +    LaunchedEffect(trimmed) {
@@ -394,7 +424,7 @@ index 0000000..7faba29
 +        search = catalogueChoices {
 +            MusicRepository.search(trimmed, SearchFilter.ARTISTS).mapNotNull { result ->
 +                (result as? SearchResult.Browse)?.item?.takeIf { it.type == BrowseType.ARTIST }
-+                    ?.let { TasteArtist(it.title, it.browseId) }
++                    ?.let { TasteChoice(TasteArtist(it.title, it.browseId), it.subtitle, it.thumbnailUrl) }
 +            }.take(12)
 +        }
 +    }
@@ -402,10 +432,19 @@ index 0000000..7faba29
 +    fun save(items: List<TasteArtist>) {
 +        savedArtists = ArrayList(items.flatMap { listOf(it.name, it.browseId.orEmpty()) })
 +    }
++    fun replacement(artist: TasteArtist): Int =
++        if (artist.catalogueId == null) -1 else artists.indexOfFirst { it.catalogueId == null && it.sameSelection(artist) }
++
++    fun canChoose(artist: TasteArtist): Boolean {
++        if (ArtistGenres.key(artist.name).isBlank()) return false
++        val existing = artists.indexOfFirst { it.sameSelection(artist) }
++        return if (existing >= 0) existing == replacement(artist) else canAdd
++    }
++
 +    fun add(artist: TasteArtist) {
-+        val key = ArtistGenres.key(artist.name)
-+        if (!canAdd || key.isBlank() || artists.any { ArtistGenres.key(it.name) == key }) return
-+        save(artists + artist)
++        if (!canChoose(artist)) return
++        val replace = replacement(artist)
++        save(if (replace >= 0) artists.toMutableList().apply { this[replace] = artist } else artists + artist)
 +        query = ""
 +    }
 +
@@ -440,23 +479,28 @@ index 0000000..7faba29
 +                if (artists.isNotEmpty()) {
 +                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
 +                        artists.forEach { artist ->
++                            val duplicateName = artists.count { ArtistGenres.key(it.name) == ArtistGenres.key(artist.name) } > 1
++                            val label = if (duplicateName) "${artist.name} · ${artist.catalogueId.orEmpty().takeLast(8)}" else artist.name
 +                            FilterChip(selected = true, onClick = { save(artists - artist) },
-+                                label = { Text("${artist.name} ×", maxLines = 1, overflow = TextOverflow.Ellipsis) })
++                                label = { Text("$label ×", maxLines = 1, overflow = TextOverflow.Ellipsis) })
 +                        }
 +                    }
 +                }
 +                OutlinedTextField(
 +                    value = query,
 +                    onValueChange = { query = it.take(100) },
-+                    enabled = canAdd,
++                    enabled = canSearch,
 +                    label = { Text("Search artists") },
 +                    singleLine = true,
 +                    modifier = Modifier.fillMaxWidth().testTag("melune-taste-artist-search"),
 +                )
-+                if (!canAdd) Text("Remove an artist to choose another.", color = MaterialTheme.colorScheme.onSurfaceVariant)
++                if (!canAdd) Text(
++                    if (canSearch) "Pick a result to verify an artist you added by name, or remove one to add another."
++                    else "Remove an artist to choose another.", color = MaterialTheme.colorScheme.onSurfaceVariant,
++                )
 +            }
 +            val choices = when {
-+                !canAdd -> emptyList()
++                !canSearch -> emptyList()
 +                trimmed.length >= 2 -> search
 +                trimmed.isEmpty() -> popular
 +                else -> emptyList()
@@ -464,19 +508,37 @@ index 0000000..7faba29
 +            if (choices == null) {
 +                item { CircularProgressIndicator(modifier = Modifier.padding(12.dp)) }
 +            } else {
-+                val selected = artists.mapTo(HashSet()) { ArtistGenres.key(it.name) }
-+                val rows = choices.distinctBy { ArtistGenres.key(it.name) }.filterNot { ArtistGenres.key(it.name) in selected }
-+                items(rows, key = { ArtistGenres.key(it.name) }) { artist ->
++                val unique = choices.distinctBy { it.artist.catalogueId }
++                val rows = unique.filter { canChoose(it.artist) }
++                items(rows, key = { it.artist.catalogueId.orEmpty() }) { choice ->
++                    val artist = choice.artist
++                    val duplicateName = unique.count { ArtistGenres.key(it.artist.name) == ArtistGenres.key(artist.name) } > 1 ||
++                        artists.any { ArtistGenres.key(it.name) == ArtistGenres.key(artist.name) && it.catalogueId != null }
 +                    TextButton(onClick = { add(artist) }, modifier = Modifier.fillMaxWidth()) {
-+                        Text(artist.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
++                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
++                            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
++                            if (choice.thumbnail != null) Artwork(choice.thumbnail, Modifier.size(42.dp), CircleShape)
++                            Column(Modifier.weight(1f)) {
++                                Text(artist.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
++                                if (choice.subtitle.isNotBlank()) Text(choice.subtitle, style = MaterialTheme.typography.bodySmall,
++                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
++                                if (duplicateName) Text("Artist ID: ${artist.catalogueId.orEmpty().takeLast(8)}",
++                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
++                            }
++                        }
 +                    }
 +                }
 +            }
 +            // Being offline must not lock a new installation out. Match the name later on Home.
 +            if (canAdd && trimmed.length >= 2 && ArtistGenres.key(trimmed).isNotBlank() &&
 +                artists.none { ArtistGenres.key(it.name) == ArtistGenres.key(trimmed) } &&
-+                search?.none { ArtistGenres.key(it.name) == ArtistGenres.key(trimmed) } == true) {
-+                item { TextButton(onClick = { add(TasteArtist(trimmed)) }) { Text("Add “$trimmed” by name") } }
++                search?.none { ArtistGenres.key(it.artist.name) == ArtistGenres.key(trimmed) } == true) {
++                item {
++                    Column {
++                        TextButton(onClick = { add(TasteArtist(trimmed)) }) { Text("Add “$trimmed” by name") }
++                        Text("Home will use this name only if it can verify a single artist.", style = MaterialTheme.typography.bodySmall)
++                    }
++                }
 +            }
 +        }
 +        Row(Modifier.fillMaxWidth().padding(vertical = 12.dp),
@@ -492,7 +554,9 @@ index 0000000..7faba29
 +    }
 +}
 +
-+private suspend fun catalogueChoices(load: suspend () -> List<TasteArtist>): List<TasteArtist> = try {
++private data class TasteChoice(val artist: TasteArtist, val subtitle: String = "", val thumbnail: String? = null)
++
++private suspend fun catalogueChoices(load: suspend () -> List<TasteChoice>): List<TasteChoice> = try {
 +    withTimeoutOrNull(5_000L) { load() }.orEmpty()
 +} catch (e: CancellationException) {
 +    throw e
@@ -500,10 +564,10 @@ index 0000000..7faba29
 +    emptyList()
 +}
 diff --git a/app/src/test/java/com/opentune/ui/home/HomePicksTest.kt b/app/src/test/java/com/opentune/ui/home/HomePicksTest.kt
-index b3285a5..53acd64 100644
+index b3285a5..cc6dd06 100644
 --- a/app/src/test/java/com/opentune/ui/home/HomePicksTest.kt
 +++ b/app/src/test/java/com/opentune/ui/home/HomePicksTest.kt
-@@ -1,23 +1,25 @@
+@@ -1,23 +1,28 @@
  package com.opentune.ui.home
  
 -import android.graphics.Bitmap
@@ -528,14 +592,16 @@ index b3285a5..53acd64 100644
 +import com.opentune.data.reco.TasteArtist
 +import com.opentune.data.reco.TasteGenre
 +import com.opentune.data.settings.AppSettings
++import com.opentune.ui.aura.Aura
  import com.opentune.ui.browse.SongActions
 -import java.io.File
--import org.junit.Assert.assertTrue
++import kotlinx.coroutines.flow.MutableStateFlow
+ import org.junit.Assert.assertTrue
 +import org.junit.Assert.assertEquals
  import org.junit.Rule
  import org.junit.Test
  import org.junit.runner.RunWith
-@@ -30,31 +32,31 @@ import org.robolectric.annotation.GraphicsMode
+@@ -30,31 +35,72 @@ import org.robolectric.annotation.GraphicsMode
  @Config(sdk = [35], qualifiers = "w360dp-h800dp-xhdpi", application = android.app.Application::class)
  class HomePicksTest {
      @get:Rule val compose = createAndroidComposeRule<androidx.activity.ComponentActivity>()
@@ -548,6 +614,8 @@ index b3285a5..53acd64 100644
 -                    HomeScreen(PaddingValues(), SongActions(null, false, { _, _, _, _ -> }, {}, {}), {})
 +    @Test fun coldStartShowsCatalogueSongsAndHistoryStaysSeparate() {
 +        val original = AppSettings.ui.value
++        val oldAura = Aura.prefs.value
++        Aura.edit(compose.activity) { it.copy(motion = false) }
 +        val taste = HomeTaste(TasteGenre.POP, listOf(TasteArtist("Favorite Artist", "UC42")))
 +        val songs = (1..8).map { Song("id$it", "Starter track $it", "Favorite Artist", null, artistId = "UC42") }
 +        AppSettings.updateUi { it.copy(homeTaste = taste) }
@@ -570,6 +638,7 @@ index b3285a5..53acd64 100644
 +            compose.onNodeWithContentDescription("Recently played").performClick()
 +            compose.onNodeWithText("Your recently played songs will appear here").assertExists()
 +        } finally {
++            Aura.edit(compose.activity) { oldAura }
 +            AppSettings.updateUi { original }
          }
 -        compose.onNodeWithText("Play").assertExists()
@@ -585,69 +654,205 @@ index b3285a5..53acd64 100644
 -        view.draw(android.graphics.Canvas(bitmap))
 -        File("build/screenshots/home/quick-picks.png").apply { parentFile!!.mkdirs() }.outputStream().use {
 -            bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
--        }
++    }
++
++    @Test fun showsCachedHomeOfflineThenFetchesWhenNetworkReturns() {
++        val original = AppSettings.ui.value
++        val oldAura = Aura.prefs.value
++        Aura.edit(compose.activity) { it.copy(motion = false) }
++        val taste = HomeTaste(TasteGenre.POP, listOf(TasteArtist("Favorite Artist", "UC42")))
++        fun catalogue(id: String, title: String) =
++            MusicRepository.TasteCatalogue(listOf(listOf(Song(id, title, "Favorite Artist", null, artistId = "UC42"))), emptyList())
++        val connection = MutableStateFlow(false)
++        val calls = mutableListOf<Boolean>()
++        AppSettings.updateUi { it.copy(homeTaste = taste) }
++        try {
++            compose.setContent {
++                MaterialTheme(darkColorScheme()) {
++                    Surface {
++                        HomeScreen(PaddingValues(), SongActions(null, false, { _, _, _, _ -> }, {}, {}), {},
++                            onlineState = connection,
++                            cachedTaste = { catalogue("cached", "Cached recommendation") },
++                            loadTaste = { _, refresh ->
++                                calls += refresh
++                                catalogue("fresh", "Fresh recommendation")
++                            },
++                        )
++                    }
++                }
++            }
++            compose.onAllNodesWithText("Cached recommendation")[0].assertExists()
++            compose.runOnIdle {
++                assertTrue(calls.isEmpty())
++                connection.value = true
++            }
++            compose.waitUntil(5_000) { compose.onAllNodesWithText("Fresh recommendation").fetchSemanticsNodes().isNotEmpty() }
++            compose.runOnIdle { assertEquals(listOf(true), calls) }
++        } finally {
++            Aura.edit(compose.activity) { oldAura }
++            AppSettings.updateUi { original }
+         }
 -        compose.onNodeWithContentDescription("Recently played").performClick()
 -        compose.onNodeWithText("Your recently played songs will appear here").assertExists()
      }
  }
+diff --git a/core/src/main/java/com/opentune/data/DataPolicy.kt b/core/src/main/java/com/opentune/data/DataPolicy.kt
+index 4e5ec86..480d620 100644
+--- a/core/src/main/java/com/opentune/data/DataPolicy.kt
++++ b/core/src/main/java/com/opentune/data/DataPolicy.kt
+@@ -37,6 +37,9 @@ object DataPolicy {
+     private val _now = MutableStateFlow(false)
+     /** [saving], to follow. */
+     val now: StateFlow<Boolean> = _now.asStateFlow()
++    private val _online = MutableStateFlow(true)
++    /** A validated default connection, observed by the same callback as data saver. */
++    val online: StateFlow<Boolean> = _online.asStateFlow()
+ 
+     @Volatile private var metered = false
+     @Volatile private var systemSaver = false
+@@ -61,13 +64,21 @@ object DataPolicy {
+         started = System.identityHashCode(app)
+         val cm = app.getSystemService(ConnectivityManager::class.java) ?: return
+         metered = AppSettings.onMeteredNetwork()
++        _online.value = AppSettings.isOnline()
+         systemSaver = systemSaverOn(cm)
+         recompute()
+         runCatching {
+             cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+-                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) =
++                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
++                    _online.value = isValidated(networkCapabilities)
+                     onNetwork(meteredFrom(networkCapabilities, cm))
+-                override fun onLost(network: Network) = onNetwork(AppSettings.onMeteredNetwork())
++                }
++
++                override fun onLost(network: Network) {
++                    val active = cm.activeNetwork
++                    _online.value = active != network && isValidated(cm.getNetworkCapabilities(active))
++                    onNetwork(AppSettings.onMeteredNetwork())
++                }
+             })
+         }
+         runCatching {
+@@ -106,6 +117,10 @@ object DataPolicy {
+         if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) !UnmeteredNetwork.available(cm)
+         else !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+ 
++    private fun isValidated(caps: NetworkCapabilities?): Boolean =
++        caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
++            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
++
+     private fun systemSaverOn(cm: ConnectivityManager): Boolean =
+         runCatching { cm.restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED }.getOrDefault(false)
+ }
 diff --git a/core/src/main/java/com/opentune/data/MusicRepository.kt b/core/src/main/java/com/opentune/data/MusicRepository.kt
-index ff0a292..a5826ad 100644
+index ff0a292..2c12908 100644
 --- a/core/src/main/java/com/opentune/data/MusicRepository.kt
 +++ b/core/src/main/java/com/opentune/data/MusicRepository.kt
-@@ -17,6 +17,11 @@ import kotlinx.coroutines.CoroutineScope
+@@ -17,6 +17,14 @@ import kotlinx.coroutines.CoroutineScope
  import com.opentune.data.history.History
  import com.opentune.data.listenbrainz.ListenBrainz
  import com.opentune.data.reco.HomeSeed
 +import com.opentune.data.reco.HomeTaste
 +import com.opentune.data.reco.HomeTastePicks
++import com.opentune.data.reco.HomeTasteStore
++import com.opentune.data.reco.StoredTaste
++import com.opentune.data.reco.TasteCacheKey
 +import com.opentune.data.reco.TasteArtist
 +import com.opentune.data.reco.TasteGenre
 +import com.opentune.data.metadata.ArtistGenres
  import com.opentune.data.reco.Recommendations
  import com.opentune.data.releases.NewReleases
  import com.opentune.data.settings.AppSettings
-@@ -693,6 +698,74 @@ object MusicRepository {
+@@ -139,6 +147,7 @@ object MusicRepository {
+      * time, so the app can open on it while the fresh one loads.
+      */
+     fun init(context: Context): List<HomeShelf>? {
++        tasteStore = HomeTasteStore(File(context.filesDir, "home-taste-v1.json"))
+         val f = File(context.filesDir, "home.json")
+         homeFile = f
+         homeSavedAt = runCatching { f.lastModified() }.getOrDefault(0L)
+@@ -693,6 +702,115 @@ object MusicRepository {
          )
      }
  
-+    data class TasteCatalogue(val favoriteSongs: List<List<Song>>, val genreSongs: List<Song>) {
++    @Serializable
++    data class TasteCatalogue(
++        val favoriteSongs: List<List<Song>>,
++        val genreSongs: List<Song>,
++        val resolvedArtists: List<TasteArtist?> = emptyList(),
++        val ambiguousArtists: Set<Int> = emptySet(),
++    ) {
 +        val hasSongs: Boolean get() = favoriteSongs.any { it.isNotEmpty() } || genreSongs.isNotEmpty()
 +    }
 +
-+    private data class SavedTasteCatalogue(val taste: HomeTaste, val key: String, val at: Long, val data: TasteCatalogue)
-+    @Volatile private var tasteCache: SavedTasteCatalogue? = null
++    @Volatile private var tasteStore = HomeTasteStore(null)
 +
-+    private fun tasteCacheKey(): String = "${homeLocale()}:${ContentFilter.hideExplicit}"
++    private fun tasteCacheKey(taste: HomeTaste) = TasteCacheKey(taste, homeLocale(), ContentFilter.hideExplicit)
 +
-+    fun cachedTasteCatalogue(taste: HomeTaste): TasteCatalogue? =
-+        tasteCache?.takeIf { it.taste == taste && it.key == tasteCacheKey() }?.data
++    fun cachedTasteCatalogue(taste: HomeTaste): TasteCatalogue? = tasteStore.lookup(tasteCacheKey(taste))?.catalogue
++
++    private data class FavoriteSource(val artist: TasteArtist?, val songs: List<Song> = emptyList(), val ambiguous: Boolean = false)
 +
 +    /** No song or signed-in account is needed to seed Home. A failed source never blocks another. */
-+    suspend fun tasteCatalogue(taste: HomeTaste, refresh: Boolean = false): TasteCatalogue = coroutineScope {
++    suspend fun tasteCatalogue(taste: HomeTaste, refresh: Boolean = false): TasteCatalogue = io { coroutineScope {
 +        if (!taste.ready) return@coroutineScope TasteCatalogue(emptyList(), emptyList())
-+        val key = tasteCacheKey()
++        val key = tasteCacheKey(taste)
 +        val now = System.currentTimeMillis()
-+        val cached = tasteCache?.takeIf { it.taste == taste && it.key == key }
-+        if (!refresh && cached != null && now - cached.at < 15 * 60_000L) return@coroutineScope cached.data
++        val cached = tasteStore.lookup(key)
++        if (!refresh && cached != null && now - cached.checkedAt in 0L until (15L * 60_000L)) {
++            return@coroutineScope cached.catalogue
++        }
 +        val artistSongs = taste.artists.map { favorite -> async {
-+            tasteRequest {
-+                val artistId = favorite.browseId ?: search(favorite.name, SearchFilter.ARTISTS)
-+                    .mapNotNull { (it as? SearchResult.Browse)?.item?.takeIf { row ->
-+                        row.type == BrowseType.ARTIST && ArtistGenres.key(row.title) == ArtistGenres.key(favorite.name)
-+                    } }.distinctBy { it.browseId }.singleOrNull()?.browseId ?: return@tasteRequest emptyList()
-+                artist(artistId).songs.filter { HomeTastePicks.credits(it, TasteArtist(favorite.name, artistId)) }.take(20)
++            tasteSource {
++                val exact = if (favorite.catalogueId != null) listOf(favorite) else {
++                    val candidates = search(favorite.name, SearchFilter.ARTISTS).mapNotNull {
++                        (it as? SearchResult.Browse)?.item?.takeIf { row -> row.type == BrowseType.ARTIST }
++                            ?.let { row -> TasteArtist(row.title, row.browseId) }
++                    }
++                    HomeTastePicks.catalogueMatches(favorite, candidates)
++                }
++                val resolved = exact.singleOrNull()
++                    ?: return@tasteSource if (exact.size > 1) FavoriteSource(null, ambiguous = true) else null
++                val id = resolved.catalogueId ?: return@tasteSource null
++                FavoriteSource(resolved, artist(id).songs.filter { HomeTastePicks.credits(it, resolved) }.take(20))
 +            }
 +        } }
-+        val category = async { tasteRequest { genreCatalogue(taste.genre) } }
-+        val next = TasteCatalogue(artistSongs.awaitAll(), category.await())
-+        // A brief outage shouldn't erase the last known results for these same preferences.
-+        val data = TasteCatalogue(
-+            next.favoriteSongs.mapIndexed { i, songs -> songs.ifEmpty { cached?.data?.favoriteSongs?.getOrNull(i).orEmpty() } },
-+            next.genreSongs.ifEmpty { cached?.data?.genreSongs.orEmpty() },
-+        )
-+        if (next.hasSongs) tasteCache = SavedTasteCatalogue(taste, key, now, data)
++        val category = async { tasteSource { genreCatalogue(taste.genre) } }
++        val results = artistSongs.awaitAll()
++        val freshGenre = category.await().orEmpty()
++
++        val previous = cached?.catalogue
++        val resolved = results.mapIndexed { i, result ->
++            when {
++                result?.ambiguous == true -> null
++                result?.artist != null -> result.artist
++                else -> previous?.resolvedArtists?.getOrNull(i)
++            }
++        }
++        val favoriteSongs = results.mapIndexed { i, result ->
++            val oldArtist = previous?.resolvedArtists?.getOrNull(i)
++            when {
++                result?.ambiguous == true -> emptyList()
++                result != null && result.songs.isNotEmpty() -> result.songs
++                oldArtist?.catalogueId != null && oldArtist.catalogueId == resolved[i]?.catalogueId ->
++                    previous?.favoriteSongs?.getOrNull(i).orEmpty()
++                else -> emptyList()
++            }
++        }
++        val ambiguities = results.indices.filterTo(HashSet()) { i ->
++            results[i]?.ambiguous ?: (i in previous?.ambiguousArtists.orEmpty())
++        }
++        val data = TasteCatalogue(favoriteSongs, freshGenre.ifEmpty { previous?.genreSongs.orEmpty() }, resolved, ambiguities)
++
++        // A complete outage leaves the timestamp untouched so reconnect can refresh.
++        // An ambiguous name is a confirmed result and must clear that artist's old songs.
++        ensureActive()
++        if (freshGenre.isNotEmpty() || results.any { it?.songs?.isNotEmpty() == true || it?.ambiguous == true }) {
++            tasteStore.remember(StoredTaste(key, now, data))
++        }
 +        data
-+    }
++    } }
 +
 +    private suspend fun genreCatalogue(genre: TasteGenre): List<Song> = coroutineScope {
 +        val target = InnertubeParser.parseMoodAndGenres(Innertube.browseTasteCategories())
@@ -669,13 +874,15 @@ index ff0a292..a5826ad 100644
 +        (tracks + playlistTracks).distinctBy { it.videoId }.take(24)
 +    }
 +
-+    private suspend fun tasteRequest(load: suspend () -> List<Song>): List<Song> = try {
-+        kotlinx.coroutines.withTimeoutOrNull(8_000L) { load() }.orEmpty()
++    private suspend fun tasteRequest(load: suspend () -> List<Song>): List<Song> = tasteSource(load).orEmpty()
++
++    private suspend fun <T> tasteSource(load: suspend () -> T): T? = try {
++        kotlinx.coroutines.withTimeoutOrNull(8_000L) { load() }
 +    } catch (e: CancellationException) {
 +        throw e
 +    } catch (e: Exception) {
 +        DebugLog.w("MusicRepository", "Couldn't load a Home taste source", e)
-+        emptyList()
++        null
 +    }
 +
      suspend fun search(query: String, filter: SearchFilter): List<SearchResult> = io {
@@ -852,10 +1059,10 @@ index ac16b62..a211c3e 100644
          // parameter, and [PlayerClient.forStreamUrl] answers IOS for a URL it
 diff --git a/core/src/main/java/com/opentune/data/reco/HomeTaste.kt b/core/src/main/java/com/opentune/data/reco/HomeTaste.kt
 new file mode 100644
-index 0000000..ce0a9b9
+index 0000000..33f3709
 --- /dev/null
 +++ b/core/src/main/java/com/opentune/data/reco/HomeTaste.kt
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,131 @@
 +package com.opentune.data.reco
 +
 +import com.opentune.data.library.HiddenList
@@ -869,7 +1076,7 @@ index 0000000..ce0a9b9
 +    val ready: Boolean
 +        get() = artists.size in 1..MAX_ARTISTS &&
 +            artists.all { ArtistGenres.key(it.name).isNotBlank() } &&
-+            artists.distinctBy { ArtistGenres.key(it.name) }.size == artists.size
++            artists.indices.none { i -> artists.take(i).any(artists[i]::sameSelection) }
 +
 +    companion object {
 +        const val MAX_ARTISTS = 3
@@ -877,7 +1084,18 @@ index 0000000..ce0a9b9
 +}
 +
 +@Serializable
-+data class TasteArtist(val name: String, val browseId: String? = null)
++data class TasteArtist(val name: String, val browseId: String? = null) {
++    internal val nameKey: String get() = ArtistGenres.key(name)
++    val catalogueId: String? get() = browseId?.takeIf { it.isNotBlank() }
++
++    /** Strict identifiers win; a name-only selection can be replaced by its verified result. */
++    fun sameSelection(other: TasteArtist): Boolean {
++        val id = catalogueId
++        val otherId = other.catalogueId
++        return if (id != null && otherId != null) id == otherId
++        else nameKey.isNotBlank() && nameKey == other.nameKey
++    }
++}
 +
 +@Serializable
 +enum class TasteGenre(val label: String, vararg val aliases: String) {
@@ -906,15 +1124,41 @@ index 0000000..ce0a9b9
 +
 +object HomeTastePicks {
 +    fun credits(song: Song, artist: TasteArtist): Boolean {
-+        if (artist.browseId != null && artist.browseId == song.artistId) return true
-+        val key = ArtistGenres.key(artist.name)
-+        return key.isNotEmpty() && HiddenList.artistNames(song.artist).any { ArtistGenres.key(it) == key }
++        val artistId = artist.catalogueId
++        val songId = song.artistId?.takeIf { it.isNotBlank() }
++        if (artistId != null && songId != null) return artistId == songId
++        return artist.nameKey.isNotEmpty() && HiddenList.artistNames(song.artist).any { ArtistGenres.key(it) == artist.nameKey }
 +    }
 +
-+    fun matches(song: Song, taste: HomeTaste, artistGenres: Map<String, String>): Boolean =
-+        taste.artists.any { credits(song, it) } || HiddenList.artistNames(song.artist).any { artist ->
-+            artistGenres[ArtistGenres.key(artist)]?.let(taste.genre::matches) == true
++    /** Does not use a fuzzy hit and never silently chooses between same-name artists. */
++    internal fun catalogueMatches(typed: TasteArtist, results: List<TasteArtist>): List<TasteArtist> =
++        results.filter { it.catalogueId != null && it.nameKey == typed.nameKey }.distinctBy { it.catalogueId }
++
++    /** A name-only pick isn't evidence until it's resolved to exactly one catalogue identity. */
++    fun verifiedArtists(taste: HomeTaste, resolved: List<TasteArtist?>): List<TasteArtist?> =
++        taste.artists.mapIndexed { i, artist ->
++            artist.takeIf { it.catalogueId != null } ?: resolved.getOrNull(i)
++                ?.takeIf { it.catalogueId != null && artist.sameSelection(it) }
 +        }
++
++    fun matches(
++        song: Song,
++        taste: HomeTaste,
++        artistGenres: Map<String, String>,
++        verified: List<TasteArtist?> = verifiedArtists(taste, emptyList()),
++    ): Boolean {
++        val identities = verified.filterNotNull()
++        val sameName = identities.groupingBy { it.nameKey }.eachCount()
++        return identities.any { artist ->
++            (!song.artistId.isNullOrBlank() || sameName[artist.nameKey] == 1) && credits(song, artist)
++        } || HiddenList.artistNames(song.artist).any { artist ->
++            val key = ArtistGenres.key(artist)
++            // A catalogue ID that disagrees with a same-name favorite cannot be
++            // rescued by this artist-name-only genre metadata.
++            identities.none { it.nameKey == key && !song.artistId.isNullOrBlank() && it.catalogueId != song.artistId } &&
++                artistGenres[key]?.let(taste.genre::matches) == true
++        }
++    }
 +
 +    /**
 +     * Catalogue candidates come only from an exact favorite-artist credit or the selected
@@ -931,11 +1175,13 @@ index 0000000..ce0a9b9
 +        disliked: Set<String>,
 +        hideExplicit: Boolean,
 +        limit: Int = 40,
++        resolvedArtists: List<TasteArtist?> = emptyList(),
 +    ): List<Song> {
 +        if (!taste.ready || limit <= 0) return emptyList()
-+        val matching = familiar.filter { matches(it, taste, genres) }
-+        val artistLists = taste.artists.mapIndexed { i, artist ->
-+            favorites.getOrNull(i).orEmpty().filter { credits(it, artist) }
++        val verified = verifiedArtists(taste, resolvedArtists)
++        val matching = familiar.filter { matches(it, taste, genres, verified) }
++        val artistLists = verified.mapIndexed { i, artist ->
++            if (artist == null) emptyList() else favorites.getOrNull(i).orEmpty().filter { credits(it, artist) }
 +        }
 +        // Start with a favorite artist, then allow genre discovery high up the page.
 +        val lists = artistLists.take(1) + listOf(genreSongs) + artistLists.drop(1) + listOf(matching)
@@ -948,8 +1194,62 @@ index 0000000..ce0a9b9
 +            (!hideExplicit || it.isExplicit != true) && seen.add(it.videoId) }.take(limit).toList()
 +    }
 +}
+diff --git a/core/src/main/java/com/opentune/data/reco/HomeTasteStore.kt b/core/src/main/java/com/opentune/data/reco/HomeTasteStore.kt
+new file mode 100644
+index 0000000..20c89ef
+--- /dev/null
++++ b/core/src/main/java/com/opentune/data/reco/HomeTasteStore.kt
+@@ -0,0 +1,48 @@
++package com.opentune.data.reco
++
++import com.opentune.data.MusicRepository.TasteCatalogue
++import java.io.File
++import kotlinx.serialization.Serializable
++import kotlinx.serialization.decodeFromString
++import kotlinx.serialization.encodeToString
++import kotlinx.serialization.json.Json
++
++@Serializable
++internal data class TasteCacheKey(val taste: HomeTaste, val locale: String, val hideExplicit: Boolean)
++
++@Serializable
++internal data class StoredTaste(val key: TasteCacheKey, val checkedAt: Long, val catalogue: TasteCatalogue)
++
++/**
++ * A small on-device cache of the last good catalogue for each Home profile.
++ * The file is a replaceable cache, not a backup of settings or listening history.
++ */
++internal class HomeTasteStore(private val file: File?, private val json: Json = Json { ignoreUnknownKeys = true }) {
++    @Volatile
++    private var entries: List<StoredTaste> = runCatching {
++        file?.takeIf { it.isFile && it.length() in 1..MAX_FILE_BYTES }
++            ?.readText()?.let { json.decodeFromString<List<StoredTaste>>(it) }.orEmpty().take(MAX_PROFILES)
++    }.getOrDefault(emptyList())
++
++    fun lookup(key: TasteCacheKey): StoredTaste? = entries.firstOrNull { it.key == key }
++
++    /** Call off the main thread. Empty or failed fetches do not replace existing songs. */
++    @Synchronized
++    fun remember(entry: StoredTaste) {
++        if (!entry.key.taste.ready || (!entry.catalogue.hasSongs && entry.catalogue.ambiguousArtists.isEmpty())) return
++        if ((lookup(entry.key)?.checkedAt ?: Long.MIN_VALUE) > entry.checkedAt) return
++        entries = (listOf(entry) + entries.filterNot { it.key == entry.key }).take(MAX_PROFILES)
++        val path = file ?: return
++        // Same-directory rename keeps a process interruption from corrupting the last complete snapshot.
++        val temporary = File(path.parentFile, "${path.name}.tmp")
++        runCatching {
++            temporary.writeText(json.encodeToString(entries))
++            check(temporary.renameTo(path))
++        }.onFailure { temporary.delete() }
++    }
++
++    private companion object {
++        const val MAX_PROFILES = 6
++        const val MAX_FILE_BYTES = 2_000_000L
++    }
++}
 diff --git a/core/src/main/java/com/opentune/data/settings/AppSettings.kt b/core/src/main/java/com/opentune/data/settings/AppSettings.kt
-index 560f72b..8b8e6d3 100644
+index 560f72b..7cc0191 100644
 --- a/core/src/main/java/com/opentune/data/settings/AppSettings.kt
 +++ b/core/src/main/java/com/opentune/data/settings/AppSettings.kt
 @@ -835,6 +835,8 @@ data class InterfaceSettings(
@@ -961,6 +1261,130 @@ index 560f72b..8b8e6d3 100644
      /** On wide windows (tablets, unfolded phones, phones on their side): the tabs in a rail and pages in a readable column. */
      val wideLayout: Boolean = true,
      /** On large screens, the player stays docked beside the page while a song is loaded. */
+@@ -1251,6 +1253,21 @@ object AppSettings {
+         if (_playback.value.autoRecovery) recovery.stalled(android.os.SystemClock.elapsedRealtime())
+     }
+ 
++    internal fun onAudioNetworkChanged(id: Long?, downstreamKbps: Int?) {
++        recovery.networkChanged(id, downstreamKbps, android.os.SystemClock.elapsedRealtime())
++    }
++
++    /** True when the transfer changed the preference for future starts. Never replaces the current track. */
++    internal fun onAudioTransfer(elapsedMs: Int, bytes: Long): Boolean {
++        val before = savingAudio
++        val expectedKbps = when (val preferred = configuredAudioQuality) {
++            AudioQuality.MAX -> 320 // Conservative proxy for the usual streaming mix, not the Int.MAX ceiling.
++            else -> preferred.maxKbps
++        }
++        recovery.transfer(android.os.SystemClock.elapsedRealtime(), elapsedMs, bytes, expectedKbps)
++        return before != savingAudio
++    }
++
+     val savingAudio: Boolean
+         get() = _playback.value.let {
+             recovery.active(android.os.SystemClock.elapsedRealtime(), it.slowConnection, it.autoRecovery)
+diff --git a/core/src/main/java/com/opentune/data/settings/StreamRecovery.kt b/core/src/main/java/com/opentune/data/settings/StreamRecovery.kt
+index 4f725c4..15c2fb4 100644
+--- a/core/src/main/java/com/opentune/data/settings/StreamRecovery.kt
++++ b/core/src/main/java/com/opentune/data/settings/StreamRecovery.kt
+@@ -1,13 +1,91 @@
+ package com.opentune.data.settings
+ 
+-/** Process-local. The player writes on its playback thread and resolvers read on IO. */
++/** Network-specific audio estimates, shared by the player and stream resolver. */
+ internal class StreamRecovery {
+-    @Volatile private var untilMs = 0L
++    private enum class Signal { UNKNOWN, WEAK, HEALTHY }
++    private var network: Long? = null
++    private var changedAtMs = 0L
++    private var linkKbps: Int? = null
++    private var untilMs = 0L
++    private var signal = Signal.UNKNOWN
++    private var sampledAtMs: Long? = null
++    private var weakSamples = 0
++    private var healthySamples = 0
++    private var healthySinceMs = 0L
+ 
+-    fun stalled(nowMs: Long) {
+-        untilMs = nowMs + 600_000L
++    @Synchronized fun networkChanged(key: Long?, downstreamKbps: Int?, nowMs: Long) {
++        if (network != key) {
++            network = key
++            changedAtMs = nowMs
++            untilMs = 0
++            signal = Signal.UNKNOWN
++            sampledAtMs = null
++            resetEvidence()
++        }
++        linkKbps = downstreamKbps?.takeIf { it > 0 }
+     }
+ 
+-    fun active(nowMs: Long, manual: Boolean, automatic: Boolean): Boolean =
+-        manual || (automatic && nowMs < untilMs)
++    @Synchronized fun stalled(nowMs: Long) {
++        untilMs = nowMs + STALL_HOLD_MS
++        resetEvidence()
++    }
++
++    @Synchronized fun transfer(nowMs: Long, elapsedMs: Int, bytes: Long, expectedKbps: Int) {
++        // Neither a fast tiny response nor an event crossing a network change is evidence.
++        if (elapsedMs < 250 || elapsedMs > 60_000 || bytes < 12_288 || nowMs - elapsedMs < changedAtMs) return
++        if (!hasRecentSample(nowMs)) {
++            signal = Signal.UNKNOWN
++            resetEvidence()
++        }
++        sampledAtMs = nowMs
++        val kbps = bytes.coerceAtMost(1_000_000_000L) * 8 / elapsedMs
++        val weakThreshold = (expectedKbps * 7 / 4).coerceAtLeast(180)
++        val healthyThreshold = (expectedKbps * 3).coerceAtLeast(450)
++        when {
++            kbps < weakThreshold -> {
++                healthySamples = 0
++                weakSamples = (weakSamples + 1).coerceAtMost(2)
++                if (weakSamples >= 2) signal = Signal.WEAK
++            }
++            kbps >= healthyThreshold -> {
++                weakSamples = 0
++                if (healthySamples == 0) healthySinceMs = nowMs
++                healthySamples = (healthySamples + 1).coerceAtMost(3)
++                // Releasing low quality takes sustained headroom, not one fast burst.
++                if (healthySamples >= 2 && nowMs - healthySinceMs >= HEALTHY_MS) {
++                    signal = Signal.HEALTHY
++                    untilMs = 0
++                }
++            }
++            else -> resetEvidence()
++        }
++    }
++
++    @Synchronized fun active(nowMs: Long, manual: Boolean, automatic: Boolean): Boolean {
++        if (manual) return true
++        if (!automatic) return false
++        if (nowMs < untilMs) return true
++        if (hasRecentSample(nowMs)) {
++            if (signal == Signal.WEAK) return true
++            if (signal == Signal.HEALTHY) return false
++        }
++        // Android's estimate is coarse. Use it for clearly constrained cold starts only.
++        return linkKbps?.let { it <= COLD_START_LINK_KBPS } == true
++    }
++
++    private fun hasRecentSample(nowMs: Long): Boolean =
++        sampledAtMs?.let { nowMs - it in 0L until SAMPLE_TTL_MS } == true
++
++    private fun resetEvidence() {
++        weakSamples = 0
++        healthySamples = 0
++        healthySinceMs = 0
++    }
++
++    private companion object {
++        const val STALL_HOLD_MS = 600_000L
++        const val HEALTHY_MS = 8_000L
++        const val SAMPLE_TTL_MS = 300_000L
++        const val COLD_START_LINK_KBPS = 300
++    }
+ }
 diff --git a/core/src/main/java/com/opentune/playback/MediaItems.kt b/core/src/main/java/com/opentune/playback/MediaItems.kt
 index a73bda7..5580335 100644
 --- a/core/src/main/java/com/opentune/playback/MediaItems.kt
@@ -1041,11 +1465,23 @@ index 0000000..da76088
 +internal fun isLowerRecoveryBitrate(currentKbps: Int?, candidateKbps: Int, lowKbps: Int): Boolean =
 +    candidateKbps > 0 && if (currentKbps == null) candidateKbps <= lowKbps else candidateKbps < currentKbps
 diff --git a/core/src/main/java/com/opentune/playback/PlaybackService.kt b/core/src/main/java/com/opentune/playback/PlaybackService.kt
-index 4571c6f..e51df4a 100644
+index 4571c6f..da55b9c 100644
 --- a/core/src/main/java/com/opentune/playback/PlaybackService.kt
 +++ b/core/src/main/java/com/opentune/playback/PlaybackService.kt
-@@ -365,10 +365,12 @@ class PlaybackService : MediaLibraryService() {
-         val direct = songSources.direct
+@@ -31,6 +31,8 @@ import androidx.media3.exoplayer.ExoPlayer
+ import androidx.media3.exoplayer.audio.AudioSink
+ import androidx.media3.exoplayer.audio.DefaultAudioSink
+ import androidx.media3.exoplayer.source.MediaSource
++import androidx.media3.exoplayer.upstream.BandwidthMeter
++import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
+ import androidx.media3.session.MediaSession
+ import androidx.media3.session.LibraryResult
+ import com.opentune.data.radio.Radio
+@@ -362,13 +364,14 @@ class PlaybackService : MediaLibraryService() {
+         val songSources = SongSources(context)
+         val cached = songSources.cached
+         preloadCache = cached
+-        val direct = songSources.direct
          // Each song asks the load control every quarter megabyte, so its limits hold (see FineLoadingSources).
          val sources = FineLoadingSources(songSources.routing)
 +        val recoverySources = FineLoadingSources(songSources.recovery)
@@ -1057,7 +1493,43 @@ index 4571c6f..e51df4a 100644
                  val addonKey = externalStreamKeyOf(input)
                  val addon = addonKey?.let { ExternalStreams.get(mediaItem.mediaId, it) }?.takeIf { it.addonId != null }
                  if (addon != null) {
-@@ -516,11 +518,10 @@ class PlaybackService : MediaLibraryService() {
+@@ -429,19 +432,29 @@ class PlaybackService : MediaLibraryService() {
+                 // Lossless for the song playing now, and for the next two readied ahead with Preload
+                 // upcoming songs on (see prefetchAhead): any other song ExoPlayer opens early starts on
+                 // YouTube or JioSaavn, and its FLAC is fetched once it plays (scheduleUpgrade).
+-                val selection = StartupSelection(mediaItem.toSong(), uri, losslessNow = { nowPlayingId.let { it == null || it == id } || id in losslessAhead })
+-                // Selection wraps the cache, so external audio never enters a YouTube cache entry.
+-                val choosing = ResolvingDataSource.Factory(cached) { spec ->
++                val selection = StartupSelection(mediaItem.toSong(), uri,
++                    losslessNow = { nowPlayingId.let { it == null || it == id } || id in losslessAhead },
++                    startupOverride = {
++                        if (!AppSettings.savingAudio && AppSettings.configuredAudioQuality != com.opentune.data.settings.AudioQuality.LOW) null
++                        else Downloads.playableFile(id)?.let(Uri::fromFile) ?: if (
++                            cacheKeyOf(uri)?.let { key -> cached.cache?.let { AudioCache.holdsWhole(it, key) } } == true
++                        ) uri else recoveryAudioUri(id)
++                    },
++                )
++                // Select the rendition before routing to its own cache; a cached normal-quality
++                // URL must never short-circuit the lighter choice when bytes still need fetching.
++                val choosing = ResolvingDataSource.Factory(songSources.routing) { spec ->
+                     startupSelections[token] = selection
+                     val resolved = runBlocking { selection.resolve(spec) }
+                     scope.launch {
+                         updateExternalStats(); applyLoudness()
+-                        if (selection.selected?.let(::externalStreamKeyOf) == null) lookAgainPreloaded(token, mediaItem)
++                        if (selection.selected?.let { videoIdOf(it) != null && externalStreamKeyOf(it) == null && !isRecoveryAudioUri(it) } == true) {
++                            lookAgainPreloaded(token, mediaItem)
++                        }
+                     }
+                     resolved
+                 }
+-                return FineLoadingSources(SchemeRoutingDataSource.Factory(choosing, direct))
+-                    .createMediaSource(mediaItem.buildUpon().setUri(tagged).build())
++                return FineLoadingSources(choosing).createMediaSource(mediaItem.buildUpon().setUri(tagged).build())
+             }
+         }
+ 
+@@ -516,11 +529,10 @@ class PlaybackService : MediaLibraryService() {
          }
          val renderers = renderersFor(dsp, exclusive = true, meterLevels = true)
  
@@ -1072,7 +1544,28 @@ index 4571c6f..e51df4a 100644
              .setBufferDurationsMsForLocalPlayback(5_000, FAR_BUFFER_MS, 250, 500)
              // The byte ceiling decides, not the time one: a whole song at CD
              // quality, a couple of minutes at 24-bit/96 kHz, so a fetched track is
-@@ -1623,6 +1624,12 @@ class PlaybackService : MediaLibraryService() {
+@@ -532,7 +544,11 @@ class PlaybackService : MediaLibraryService() {
+             .setBackBuffer(BACK_BUFFER_MS, true)
+             .build()
+ 
++        val meter = DefaultBandwidthMeter.Builder(context).build()
++        playbackBandwidthMeter = meter
++        meter.addEventListener(android.os.Handler(mainLooper), audioBandwidthListener)
+         val player = ExoPlayer.Builder(context, renderers)
++            .setBandwidthMeter(meter)
+             .setMediaSourceFactory(qualitySources)
+             .setLoadControl(
+                 LossyHoldBack(loadControl, LOSSY_AHEAD_MS * 1_000L, FLAC_AHEAD_MS * 1_000L,
+@@ -1360,6 +1376,8 @@ class PlaybackService : MediaLibraryService() {
+         resumeCheck?.cancel()
+         runCatching { unregisterReceiver(volumeReceiver) }
+         networkCallback?.let { cb -> runCatching { getSystemService(android.net.ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) } }
++        playbackBandwidthMeter?.removeEventListener(audioBandwidthListener)
++        playbackBandwidthMeter = null
+         networkCallback = null
+         BitPerfectUsb.setWanted(false)
+         scope.cancel()
+@@ -1623,6 +1641,12 @@ class PlaybackService : MediaLibraryService() {
              // Another app took the sound for good (a Reel, a Short): remembered, to play on when it's done.
              // Any other change (a pause or play by hand, the song's end) forgets it.
              pausedForOthersAt = if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS) SystemClock.elapsedRealtime() else 0L
@@ -1085,7 +1578,7 @@ index 4571c6f..e51df4a 100644
          }
  
          override fun onEvents(player: Player, events: Player.Events) {
-@@ -1739,6 +1746,7 @@ class PlaybackService : MediaLibraryService() {
+@@ -1739,6 +1763,7 @@ class PlaybackService : MediaLibraryService() {
          override fun onPlaybackStateChanged(playbackState: Int) {
              watchStall(playbackState)
              watchVideoStall(playbackState)
@@ -1093,7 +1586,7 @@ index 4571c6f..e51df4a 100644
              if (playbackState == Player.STATE_READY) {
                  updateExternalStats()
                  healVideoMode()
-@@ -1801,6 +1809,7 @@ class PlaybackService : MediaLibraryService() {
+@@ -1801,6 +1826,7 @@ class PlaybackService : MediaLibraryService() {
              val external = item?.localConfiguration?.uri?.let(::externalStreamKeyOf) != null
              if (external) Log.e(TAG, "External playback failed: ${error.errorCodeName}")
              else Log.e(TAG, "Playback error on ${item?.mediaId}: ${error.errorCodeName}", error)
@@ -1101,16 +1594,16 @@ index 4571c6f..e51df4a 100644
              recover(error)
          }
      }
-@@ -2225,7 +2234,7 @@ class PlaybackService : MediaLibraryService() {
+@@ -2225,7 +2251,7 @@ class PlaybackService : MediaLibraryService() {
          // Video mode is a rendition the user picked: upgrading it away would
          // swap the picture out from under them mid-song. Its audio side
          // already went through the factory's own source choice.
 -        if (isVideoUri(uri) || isVideoOnlyUri(uri)) return
-+        if (isVideoUri(uri) || isVideoOnlyUri(uri) || (isRecoveryAudioUri(uri) && !asked)) return
++        if (isVideoUri(uri) || isVideoOnlyUri(uri) || (isRecoveryAudioUri(selectedUri(uri)) && !asked)) return
          fun alreadyExternal(): Boolean {
              val key = externalStreamKeyOf(selectedUri(uri)) ?: return false
              // Only a stream known to be lossless: one no longer on record used to count too,
-@@ -2509,9 +2518,16 @@ class PlaybackService : MediaLibraryService() {
+@@ -2509,9 +2535,16 @@ class PlaybackService : MediaLibraryService() {
       * still moves onto its FLAC once it's sounding (see [scheduleUpgrade]). Local, server and
       * downloaded songs are left alone.
       */
@@ -1128,7 +1621,7 @@ index 4571c6f..e51df4a 100644
          val upcoming = upcomingItems(player)
          val plan = planQueue(player, upcoming)
          val songs = upcoming.map { it.toSong() }
-@@ -2544,7 +2560,7 @@ class PlaybackService : MediaLibraryService() {
+@@ -2544,7 +2577,7 @@ class PlaybackService : MediaLibraryService() {
       */
      private fun planQueue(player: ExoPlayer, upcoming: List<MediaItem> = upcomingItems(player)): QueuePlan {
          val pb = AppSettings.playback.value
@@ -1137,7 +1630,7 @@ index 4571c6f..e51df4a 100644
              val liked = LibraryStore.liked.value
              val history = PreloadHistory.of(History.records.value, liked) { liked.mapTo(HashSet()) { it.videoId } }
              val chances = upcoming.mapIndexed { i, item ->
-@@ -2559,7 +2575,8 @@ class PlaybackService : MediaLibraryService() {
+@@ -2559,7 +2592,8 @@ class PlaybackService : MediaLibraryService() {
          }
          val bufferChanged = plan.nextBufferUs != queuePlan.nextBufferUs
          queuePlan = plan
@@ -1147,7 +1640,7 @@ index 4571c6f..e51df4a 100644
          return plan
      }
  
-@@ -2575,7 +2592,7 @@ class PlaybackService : MediaLibraryService() {
+@@ -2575,7 +2609,7 @@ class PlaybackService : MediaLibraryService() {
              val duration = p.duration
              PreloadGate.holds(
                  choosing = token != null && startupSelections[token]?.selected == null,
@@ -1156,7 +1649,22 @@ index 4571c6f..e51df4a 100644
                  playing = p.isPlaying,
                  aheadMs = p.totalBufferedDuration,
                  remainingMs = if (duration == C.TIME_UNSET) Long.MAX_VALUE else duration - p.currentPosition,
-@@ -3224,11 +3241,15 @@ class PlaybackService : MediaLibraryService() {
+@@ -2665,9 +2699,12 @@ class PlaybackService : MediaLibraryService() {
+     /** How a queue item with [uri] was opened, for [aheadToStartOnFlac]. */
+     private fun openedAs(uri: Uri?): AheadOpened {
+         if (uri == null) return AheadOpened.NOT_YET
+-        if (externalStreamKeyOf(uri) != null) return AheadOpened.EXTERNAL
++        if (externalStreamKeyOf(uri) != null || isRecoveryAudioUri(uri)) return AheadOpened.EXTERNAL
+         val selected = startupToken(uri)?.let { startupSelections[it]?.selected } ?: return AheadOpened.NOT_YET
+-        return if (externalStreamKeyOf(selected) != null) AheadOpened.EXTERNAL else AheadOpened.YOUTUBE
++        // An explicit lower-bandwidth or offline rendition may already hold useful bytes;
++        // a quality recheck on the preceding track must not discard them.
++        return if (videoIdOf(selected) == null || externalStreamKeyOf(selected) != null || isRecoveryAudioUri(selected))
++            AheadOpened.EXTERNAL else AheadOpened.YOUTUBE
+     }
+ 
+     /** Startup tokens of songs ahead already looked up again by [lookAgainPreloaded]. */
+@@ -3224,11 +3261,15 @@ class PlaybackService : MediaLibraryService() {
              Subsonic.isSubsonic(item.mediaId) -> "Your music server"
              com.opentune.data.telegram.Telegram.isTelegram(item.mediaId) -> "Telegram"
              uri?.scheme == "file" -> downloaded?.source?.let { "$it · downloaded" } ?: "Downloaded file"
@@ -1174,7 +1682,7 @@ index 4571c6f..e51df4a 100644
              selectionDetail = if (item != null && uri?.let(::videoIdOf) != null && uri.let(::startupToken) == null)
                  ExternalStreams.selectionDetail(item.mediaId) else null, mediaId = item?.mediaId))
      }
-@@ -3285,7 +3306,7 @@ class PlaybackService : MediaLibraryService() {
+@@ -3285,7 +3326,7 @@ class PlaybackService : MediaLibraryService() {
          val player = target ?: (mediaSession?.player as? ExoPlayer) ?: return
          // The network may have changed with it: the next song's buffer depends on it.
          planQueue(player)
@@ -1183,7 +1691,7 @@ index 4571c6f..e51df4a 100644
          player.preloadConfiguration =
              if (durationUs > 0) ExoPlayer.PreloadConfiguration(durationUs) else ExoPlayer.PreloadConfiguration.DEFAULT
          if (AppSettings.playback.value.preloadUpcoming) warmNeighbours()
-@@ -3309,6 +3330,10 @@ class PlaybackService : MediaLibraryService() {
+@@ -3309,6 +3350,10 @@ class PlaybackService : MediaLibraryService() {
          // searches run independently, so next/previous do not repeat resolution.
          if (!AppSettings.playback.value.preloadUpcoming) return
          val player = mediaSession?.player ?: return
@@ -1194,7 +1702,56 @@ index 4571c6f..e51df4a 100644
          val timeline = player.currentTimeline
          if (timeline.isEmpty) return
          val current = player.currentMediaItemIndex
-@@ -3826,41 +3851,96 @@ class PlaybackService : MediaLibraryService() {
+@@ -3631,6 +3676,16 @@ class PlaybackService : MediaLibraryService() {
+     // ---- Autoplay ----------------------------------------------------------------
+ 
+     private var networkCallback: android.net.ConnectivityManager.NetworkCallback? = null
++    private var playbackBandwidthMeter: BandwidthMeter? = null
++    private val audioBandwidthListener = BandwidthMeter.EventListener { elapsedMs, bytes, _ ->
++        val player = mediaSession?.player ?: return@EventListener
++        val uri = player.currentMediaItem?.localConfiguration?.uri ?: return@EventListener
++        if (player.playWhenReady && videoIdOf(uri) != null && AppSettings.onAudioTransfer(elapsedMs, bytes)) {
++            // Replan speculative work, but leave the currently buffered audio untouched.
++            updatePreload()
++            prefetchAhead()
++        }
++    }
+ 
+     /**
+      * The connection coming back while the queue waits at its end for radio: ask again now,
+@@ -3638,6 +3693,13 @@ class PlaybackService : MediaLibraryService() {
+      */
+     private fun networkWatch() {
+         val manager = getSystemService(android.net.ConnectivityManager::class.java) ?: return
++        fun refreshAudioNetwork() {
++            val active = manager.activeNetwork
++            val caps = active?.let(manager::getNetworkCapabilities)
++            AppSettings.onAudioNetworkChanged(active?.networkHandle, caps?.linkDownstreamBandwidthKbps)
++            updatePreload()
++        }
++        refreshAudioNetwork()
+         val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+             override fun onAvailable(network: android.net.Network) {
+                 scope.launch {
+@@ -3647,11 +3709,15 @@ class PlaybackService : MediaLibraryService() {
+                     exhaustedSeeds.clear()
+                     extendQueueIfNeeded()
+                 }
+-                scope.launch(Dispatchers.Main) { updatePreload() }
++                scope.launch { refreshAudioNetwork() }
+             }
+ 
+             override fun onCapabilitiesChanged(network: android.net.Network, networkCapabilities: android.net.NetworkCapabilities) {
+-                scope.launch(Dispatchers.Main) { updatePreload() }
++                scope.launch { refreshAudioNetwork() }
++            }
++
++            override fun onLost(network: android.net.Network) {
++                scope.launch { refreshAudioNetwork() }
+             }
+         }
+         if (runCatching { manager.registerDefaultNetworkCallback(callback) }.isSuccess) networkCallback = callback
+@@ -3826,41 +3892,96 @@ class PlaybackService : MediaLibraryService() {
      private var stallJob: Job? = null
  
      /**
@@ -1311,7 +1868,7 @@ index 4571c6f..e51df4a 100644
      private var videoStallJob: Job? = null
  
      /**
-@@ -3888,8 +3968,10 @@ class PlaybackService : MediaLibraryService() {
+@@ -3888,8 +4009,10 @@ class PlaybackService : MediaLibraryService() {
          val at = player.currentPosition
          videoStallJob = scope.launch {
              delay(VIDEO_STALL_MS)
@@ -1324,7 +1881,7 @@ index 4571c6f..e51df4a 100644
              if (!StreamResolver.stepDownVideo(item.mediaId)) return@launch
              Log.w(TAG, "Music video for ${item.mediaId} stalled for ${VIDEO_STALL_MS}ms at ${at}ms; stepping its picture down")
              val index = player.currentMediaItemIndex
-@@ -3942,8 +4024,7 @@ class PlaybackService : MediaLibraryService() {
+@@ -3942,8 +4065,7 @@ class PlaybackService : MediaLibraryService() {
  
      private var offlineRecovery: Job? = null
  
@@ -1334,7 +1891,7 @@ index 4571c6f..e51df4a 100644
  
      private fun recover(error: PlaybackException) {
          val player = mediaSession?.player as? ExoPlayer ?: return
-@@ -3989,27 +4070,29 @@ class PlaybackService : MediaLibraryService() {
+@@ -3989,27 +4111,29 @@ class PlaybackService : MediaLibraryService() {
              player.prepare()
              return
          }
@@ -1380,7 +1937,7 @@ index 4571c6f..e51df4a 100644
          val chosenHeight = raw?.let(::videoHeightOf) ?: 0
          if (raw != null && chosenHeight > 0 && (isVideoUri(raw) || isVideoOnlyUri(raw))) {
              // A size the listener chose wouldn't play (this phone couldn't decode it after all,
-@@ -4074,9 +4157,6 @@ class PlaybackService : MediaLibraryService() {
+@@ -4074,9 +4198,6 @@ class PlaybackService : MediaLibraryService() {
              upgradeAgainSoon(mediaId)
              return
          }
@@ -1390,7 +1947,7 @@ index 4571c6f..e51df4a 100644
          if (!permanent && retriedMediaId != mediaId) {
              Log.w(TAG, "Retrying $mediaId after ${error.errorCodeName}")
              retriedMediaId = mediaId
-@@ -4115,7 +4195,7 @@ class PlaybackService : MediaLibraryService() {
+@@ -4115,7 +4236,7 @@ class PlaybackService : MediaLibraryService() {
              if (player.isPlaying && player.currentMediaItem?.mediaId == id) {
                  failedInRow = 0
                  retriedMediaId = null
@@ -1399,7 +1956,7 @@ index 4571c6f..e51df4a 100644
              }
          }
      }
-@@ -4221,8 +4301,7 @@ class PlaybackService : MediaLibraryService() {
+@@ -4221,8 +4342,7 @@ class PlaybackService : MediaLibraryService() {
          const val AUDITION_TIMEOUT_MS = 12_000L
          /** Network and input errors (Media3's 2000s): what a lost connection fails with. */
          val IO_ERRORS = 2000..2999
@@ -1423,7 +1980,7 @@ index 915d501..6adf865 100644
          val unmetered = !AppSettings.onMeteredNetwork() && !com.opentune.data.DataPolicy.saving()
          val records = History.records.value
 diff --git a/core/src/main/java/com/opentune/playback/SongSources.kt b/core/src/main/java/com/opentune/playback/SongSources.kt
-index 036a723..da547ab 100644
+index 036a723..a9a49a1 100644
 --- a/core/src/main/java/com/opentune/playback/SongSources.kt
 +++ b/core/src/main/java/com/opentune/playback/SongSources.kt
 @@ -57,6 +57,19 @@ internal class SongSources(context: Context) {
@@ -1446,12 +2003,86 @@ index 036a723..da547ab 100644
      // Files, content:// and direct http (a song on your own server, a station, an audiobook,
      // a podcast episode from its feed) go straight to the platform source, its http side on the
      // app's one OkHttp client. Named as the app: some podcast hosts (Buzzsprout among them)
+@@ -71,7 +84,7 @@ internal class SongSources(context: Context) {
+         ),
+     )
+ 
+-    val routing: DataSource.Factory = SchemeRoutingDataSource.Factory(streams = cached, local = direct)
++    val routing: DataSource.Factory = SchemeRoutingDataSource.Factory(streams = cached, local = direct, lowAudio = recovery)
+ }
+ 
+ /** Swaps an `opentune://track/<id>` spec for the stream URL it stands for, with the headers that URL needs. */
+@@ -134,16 +147,22 @@ private class RefusalReportingDataSource(
+ internal class SchemeRoutingDataSource(
+     private val streams: DataSource,
+     private val local: DataSource,
++    private val lowAudio: DataSource? = null,
+ ) : DataSource {
+     private var active: DataSource? = null
+ 
+     override fun addTransferListener(transferListener: TransferListener) {
+         streams.addTransferListener(transferListener)
+         local.addTransferListener(transferListener)
++        lowAudio?.addTransferListener(transferListener)
+     }
+ 
+     override fun open(dataSpec: DataSpec): Long {
+-        val target = if (videoIdOf(dataSpec.uri) != null) streams else local
++        val target = when {
++            lowAudio != null && isRecoveryAudioUri(dataSpec.uri) -> lowAudio
++            videoIdOf(dataSpec.uri) != null -> streams
++            else -> local
++        }
+         active = target
+         return target.open(dataSpec)
+     }
+@@ -163,9 +182,10 @@ internal class SchemeRoutingDataSource(
+     class Factory(
+         private val streams: DataSource.Factory,
+         private val local: DataSource.Factory,
++        private val lowAudio: DataSource.Factory? = null,
+     ) : DataSource.Factory {
+         override fun createDataSource(): DataSource =
+-            SchemeRoutingDataSource(streams.createDataSource(), local.createDataSource())
++            SchemeRoutingDataSource(streams.createDataSource(), local.createDataSource(), lowAudio?.createDataSource())
+     }
+ }
+ 
+diff --git a/core/src/main/java/com/opentune/playback/StartupSelection.kt b/core/src/main/java/com/opentune/playback/StartupSelection.kt
+index 6b79917..7ef6dbb 100644
+--- a/core/src/main/java/com/opentune/playback/StartupSelection.kt
++++ b/core/src/main/java/com/opentune/playback/StartupSelection.kt
+@@ -40,6 +40,8 @@ internal class StartupSelection(
+      * or JioSaavn, and its FLAC is fetched once it plays.
+      */
+     private val losslessNow: () -> Boolean = { true },
++    /** Ordinary audio can start lighter, or keep an already complete cached rendition. */
++    private val startupOverride: () -> Uri? = { null },
+     private val cached: (String) -> ExternalStreams.Rendition? = ExternalStreams::cached,
+ ) {
+     private val mutex = Mutex()
+@@ -52,7 +54,14 @@ internal class StartupSelection(
+             // but only the song playing now or one readied ahead for it: any other opened early waits until it plays.
+             // A stream picked by hand in Search starts the song whatever the quality setting.
+             val now = losslessNow()
+-            val ready = picked(song.videoId)?.takeIf { it.mimeType == null && (now || !it.lossless) }
++            val handPicked = picked(song.videoId)
++            if (handPicked == null) {
++                startupOverride()?.let { uri ->
++                    selected = uri
++                    return@withLock spec.withUri(uri)
++                }
++            }
++            val ready = handPicked?.takeIf { it.mimeType == null && (now || !it.lossless) }
+                 ?: if (now && (maximum() || losslessWanted())) cached(song.videoId)?.takeIf { it.mimeType == null && it.lossless } else null
+             // The song starts on YouTube only if JioSaavn has no match or is slower than the budget; the lookup itself
+             // carries on (see ExternalStreams.findJioSaavn) and the upgrade switches to it when it answers.
 diff --git a/core/src/test/java/com/opentune/data/reco/HomeTastePicksTest.kt b/core/src/test/java/com/opentune/data/reco/HomeTastePicksTest.kt
 new file mode 100644
-index 0000000..9227d17
+index 0000000..16227b5
 --- /dev/null
 +++ b/core/src/test/java/com/opentune/data/reco/HomeTastePicksTest.kt
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,86 @@
 +package com.opentune.data.reco
 +
 +import com.opentune.data.library.HiddenArtist
@@ -1508,11 +2139,92 @@ index 0000000..9227d17
 +        assertTrue(HomeTastePicks.credits(song("3", "Band feat. Alice"), alice))
 +    }
 +
++    @Test fun sameNameCatalogueArtistsStayDistinctAndOnlyAnExactIdWins() {
++        val otherAlice = TasteArtist("Alice", "UCdifferent")
++        assertTrue(taste.copy(artists = listOf(alice, otherAlice)).ready)
++        assertFalse(taste.copy(artists = listOf(alice, TasteArtist("Alice"))).ready)
++        assertFalse(HomeTastePicks.credits(song("wrong", "Alice", "UCdifferent"), alice))
++        assertTrue(HomeTastePicks.credits(song("right", "Different credit", "UCalice"), alice))
++        val sameNameTaste = taste.copy(artists = listOf(alice, otherAlice))
++        assertFalse(HomeTastePicks.matches(song("unknown", "Alice"), sameNameTaste, emptyMap()))
++    }
++
++    @Test fun nameOnlyFavoritesAreUsedOnlyAfterOneExactCatalogueMatch() {
++        val unresolved = TasteArtist("Alice")
++        val ambiguous = HomeTastePicks.catalogueMatches(unresolved, listOf(alice, TasteArtist("Alice", "UC2"), bob))
++        assertEquals(2, ambiguous.size)
++        val unique = HomeTastePicks.catalogueMatches(unresolved, listOf(alice, alice, bob))
++        assertEquals(alice, unique.single())
++        val nameOnlyTaste = taste.copy(artists = listOf(unresolved))
++        val matchingSong = song("a", "Alice", "UCalice")
++        assertFalse(HomeTastePicks.matches(matchingSong, nameOnlyTaste, emptyMap()))
++        assertTrue(HomeTastePicks.matches(matchingSong, nameOnlyTaste, emptyMap(),
++            HomeTastePicks.verifiedArtists(nameOnlyTaste, unique)))
++    }
++
 +    @Test fun limitsCandidateCountAfterFiltering() {
 +        val songs = (1..8).map { song(it.toString(), "Alice") }
 +        val result = HomeTastePicks.rank(taste, listOf(songs), emptyList(), emptyList(), emptyMap(),
 +            HiddenList.EMPTY, setOf("1", "2", "3"), false, limit = 2)
 +        assertEquals(listOf("4", "5"), result.map { it.videoId })
++    }
++}
+diff --git a/core/src/test/java/com/opentune/data/reco/HomeTasteStoreTest.kt b/core/src/test/java/com/opentune/data/reco/HomeTasteStoreTest.kt
+new file mode 100644
+index 0000000..69f959b
+--- /dev/null
++++ b/core/src/test/java/com/opentune/data/reco/HomeTasteStoreTest.kt
+@@ -0,0 +1,52 @@
++package com.opentune.data.reco
++
++import com.opentune.data.MusicRepository.TasteCatalogue
++import com.opentune.data.model.Song
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertNull
++import org.junit.Rule
++import org.junit.Test
++import org.junit.rules.TemporaryFolder
++
++class HomeTasteStoreTest {
++    @get:Rule val folder = TemporaryFolder()
++
++    private val artist = TasteArtist("Alice", "UC1")
++    private val key = TasteCacheKey(HomeTaste(TasteGenre.POP, listOf(artist)), "PH-en", false)
++    private val cache get() = folder.root.resolve("home.json")
++    private fun snapshot(id: String, at: Long, key: TasteCacheKey = this.key) =
++        StoredTaste(key, at, TasteCatalogue(listOf(listOf(Song(id, id, "Alice", null, artistId = "UC1"))), emptyList(), listOf(artist)))
++
++    @Test fun restartRetainsLastGoodCatalogueForItsTasteRegionAndExplicitSettingOnly() {
++        val first = snapshot("first", 10)
++        val france = key.copy(locale = "FR-fr")
++        val second = snapshot("second", 11, france)
++        HomeTasteStore(cache).apply { remember(first); remember(second) }
++        val restarted = HomeTasteStore(cache)
++        assertEquals(first, restarted.lookup(key))
++        assertEquals(second, restarted.lookup(france))
++        assertNull(restarted.lookup(key.copy(hideExplicit = true)))
++        assertNull(restarted.lookup(key.copy(taste = key.taste.copy(genre = TasteGenre.ROCK))))
++    }
++
++    @Test fun anOutageOrOlderCompletionDoesNotOverwriteTheSavedCatalogue() {
++        val good = snapshot("good", 20)
++        HomeTasteStore(cache).apply {
++            remember(good)
++            remember(snapshot("late-old-request", 19))
++            remember(StoredTaste(key, 21, TasteCatalogue(emptyList(), emptyList())))
++        }
++        assertEquals(good, HomeTasteStore(cache).lookup(key))
++    }
++
++    @Test fun confirmedAmbiguityCanRemoveFormerlyMatchedSongs() {
++        val ambiguous = StoredTaste(key, 30, TasteCatalogue(emptyList(), emptyList(), ambiguousArtists = setOf(0)))
++        HomeTasteStore(cache).apply { remember(snapshot("formerly-matched", 20)); remember(ambiguous) }
++        assertEquals(ambiguous, HomeTasteStore(cache).lookup(key))
++    }
++
++    @Test fun malformedCacheDoesNotPreventHomeFromStarting() {
++        cache.writeText("interrupted or invalid JSON")
++        assertNull(HomeTasteStore(cache).lookup(key))
 +    }
 +}
 diff --git a/core/src/test/java/com/opentune/playback/PlaybackNetworkBackoffTest.kt b/core/src/test/java/com/opentune/playback/PlaybackNetworkBackoffTest.kt
@@ -1554,10 +2266,84 @@ index 0000000..d74f425
 +        assertFalse(isLowerRecoveryBitrate(128, 0, 64))
 +    }
 +}
+diff --git a/core/src/test/java/com/opentune/playback/StartupSelectionTest.kt b/core/src/test/java/com/opentune/playback/StartupSelectionTest.kt
+index 2506eba..e7abf83 100644
+--- a/core/src/test/java/com/opentune/playback/StartupSelectionTest.kt
++++ b/core/src/test/java/com/opentune/playback/StartupSelectionTest.kt
+@@ -168,4 +168,23 @@ class StartupSelectionTest {
+             findJioSaavn = { _, _ -> null }, losslessNow = { false }) { null }
+         assertEquals("saavn", externalStreamKeyOf(lossy.resolve(spec).uri))
+     }
++
++    @Test fun weakStartupKeepsItsChosenRenditionUntilTheFollowingTrack() = runBlocking {
++        var weak = true
++        val low = recoveryAudioUri(song.videoId)
++        val choosing = StartupSelection(song, original, { false }, { false }, picked = { null }, saavnWanted = { false },
++            startupOverride = { low.takeIf { weak } }) { null }
++        assertEquals(low, choosing.resolve(spec).uri)
++        weak = false
++        assertEquals(low, choosing.resolve(spec).uri)
++        val next = StartupSelection(song, original, { false }, { false }, picked = { null }, saavnWanted = { false },
++            startupOverride = { low.takeIf { weak } }) { null }
++        assertEquals(original, next.resolve(spec).uri)
++    }
++
++    @Test fun aHandPickedSourceTakesPriorityOverTheWeakLinkOverride() = runBlocking {
++        val choosing = StartupSelection(song, original, { false }, { false }, picked = { flac.copy(picked = true) }, saavnWanted = { false },
++            startupOverride = { recoveryAudioUri(song.videoId) }) { null }
++        assertEquals("flac", externalStreamKeyOf(choosing.resolve(spec).uri))
++    }
+ }
+diff --git a/core/src/test/java/com/opentune/playback/StreamRecoveryTest.kt b/core/src/test/java/com/opentune/playback/StreamRecoveryTest.kt
+index 1f2a90a..b65a275 100644
+--- a/core/src/test/java/com/opentune/playback/StreamRecoveryTest.kt
++++ b/core/src/test/java/com/opentune/playback/StreamRecoveryTest.kt
+@@ -15,4 +15,41 @@ class StreamRecoveryTest {
+         r.stalled(1000)
+         check(r.active(600100, false, true))
+     }
++
++    @Test fun conservativeColdStartDoesNotNeedAPlaybackFailure() {
++        val r = StreamRecovery()
++        r.networkChanged(1, 240, 0)
++        check(r.active(10, false, true))
++        check(!r.active(10, false, false))
++        r.networkChanged(2, 2_000, 100)
++        check(!r.active(102, false, true))
++        check(r.active(102, true, true))
++    }
++
++    @Test fun weakEvidenceAndHealthyEvidenceHaveDifferentThresholds() {
++        val r = StreamRecovery()
++        r.networkChanged(1, 2_000, 0)
++        r.transfer(1_000, 800, 600, 160) // Small samples aren't evidence.
++        r.transfer(2_000, 1_000, 22_000, 160)
++        check(!r.active(2_000, false, true))
++        r.transfer(3_000, 1_000, 22_000, 160)
++        check(r.active(3_000, false, true))
++        r.stalled(3_001)
++        r.transfer(4_100, 1_000, 200_000, 160)
++        r.transfer(5_200, 1_000, 200_000, 160)
++        check(r.active(5_200, false, true))
++        r.transfer(12_200, 1_000, 200_000, 160)
++        check(!r.active(12_200, false, true))
++        check(r.active(12_200, true, true))
++    }
++
++    @Test fun evidenceCannotFollowThePlayerToAnotherNetwork() {
++        val r = StreamRecovery()
++        r.networkChanged(1, 200, 0)
++        r.stalled(3_000)
++        r.networkChanged(2, 2_000, 4_000)
++        r.transfer(4_100, 1_000, 22_000, 160)
++        r.transfer(5_100, 1_000, 22_000, 160)
++        check(!r.active(5_100, false, true))
++    }
+ }
 diff --git a/fastlane/metadata/android/en-US/changelogs/70.txt b/fastlane/metadata/android/en-US/changelogs/70.txt
 new file mode 100644
-index 0000000..6a02686
+index 0000000..d132e01
 --- /dev/null
 +++ b/fastlane/metadata/android/en-US/changelogs/70.txt
 @@ -0,0 +1 @@
-+Home now uses your chosen genre and favorite artists without waiting for playback. Weak connections can fall back to lighter audio and retry the current song instead of skipping it.
++Home learns from your chosen genre and favorite artists, keeps your last good recommendations offline, and refreshes on reconnect. Weak connections can start on lighter audio and recover the same song instead of skipping it.
