@@ -1,0 +1,68 @@
+name: Melune for iOS
+on:
+  push:
+    branches: [preview/melune-ios-4.1.2]
+    paths:
+      - '.github/workflows/melune-ios.yml'
+      - 'updates/ios-4.1.2.patch'
+permissions:
+  contents: read
+jobs:
+  iphone:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare the same source as Melune 4.1.2 and apply iOS branding
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash updates/prepare.sh 4.1.2 "$RUNNER_TEMP/melune"
+          cd "$RUNNER_TEMP/melune/Melune-main"
+          git apply --whitespace=error "$GITHUB_WORKSPACE/updates/ios-4.1.2.patch"
+      - name: Select a stable Xcode and check the local recommendation and queue logic
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcode="$(ls -d /Applications/Xcode_*.app | grep -Eiv 'beta|_rc' | sort -V | tail -n 1)"
+          sudo xcode-select -s "$xcode"
+          xcodebuild -version
+          cd "$RUNNER_TEMP/melune/Melune-main/ios/OpenTuneCore"
+          swift test --filter 'QueueEngineTests|ListenerSignalsTests|SupportedLocalesTests'
+      - name: Build an unsigned iPhone device app
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/melune/Melune-main/ios"
+          brew install xcodegen
+          xcodegen generate
+          if ! xcodebuild -project OpenTune.xcodeproj -scheme OpenTune -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build > build.log 2>&1; then
+              grep -E 'error:|BUILD FAILED' build.log || true
+              tail -n 90 build.log
+              exit 1
+          fi
+          grep 'BUILD SUCCEEDED' build.log
+          app=build/Build/Products/Release-iphoneos/OpenTune.app
+          test -x "$app/OpenTune"
+          xcrun lipo -verify_arch arm64 "$app/OpenTune"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$app/Info.plist")" = Melune
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")" = 4.1.2
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 70
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$app/Info.plist")" = iPhoneOS
+          test ! -f "$app/embedded.mobileprovision"
+          mkdir -p Payload "$GITHUB_WORKSPACE/ios-delivery"
+          ditto "$app" "Payload/OpenTune.app"
+          output="$GITHUB_WORKSPACE/ios-delivery/Melune for iOS v4.1.2.ipa"
+          zip -qry "$output" Payload
+          unzip -tq "$output"
+          shasum -a 256 "$output"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Melune-iOS-4.1.2-unsigned
+          path: ios-delivery/*.ipa
+          if-no-files-found: error
+          retention-days: 14

@@ -1,0 +1,37 @@
+diff --git a/ios/OpenTune/Views/AppearanceView.swift b/ios/OpenTune/Views/AppearanceView.swift
+index 0720fb3..3f58307 100644
+--- a/ios/OpenTune/Views/AppearanceView.swift
++++ b/ios/OpenTune/Views/AppearanceView.swift
+@@ -31,7 +31,7 @@ struct AppearanceView: View {
+                     Text("Medium").tag("medium")
+                     Text("Bold").tag("bold")
+                 }
+-                Text("NepTune").font(.system(size: 28, weight: chosenWeight, design: chosenDesign))
++                Text("Melune").font(.system(size: 28, weight: chosenWeight, design: chosenDesign))
+             }
+             Section("Player") {
+                 Picker("Background", selection: $background) {
+diff --git a/ios/project.yml b/ios/project.yml
+index 5ea0d95..c7ebef2 100644
+--- a/ios/project.yml
++++ b/ios/project.yml
+@@ -11,8 +11,8 @@ packages:
+     path: OpenTuneCore
+ settings:
+   base:
+-    MARKETING_VERSION: "0.1.0"
+-    CURRENT_PROJECT_VERSION: "1"
++    MARKETING_VERSION: "4.1.2"
++    CURRENT_PROJECT_VERSION: "70"
+     SWIFT_VERSION: "5.0"
+     DEVELOPMENT_TEAM: ""
+ targets:
+@@ -39,7 +39,7 @@ targets:
+     info:
+       path: OpenTune/Info.plist
+       properties:
+-        CFBundleDisplayName: NepTune
++        CFBundleDisplayName: Melune
+         CFBundleShortVersionString: $(MARKETING_VERSION)
+         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+         UILaunchScreen: {}
