@@ -1465,7 +1465,7 @@ index 0000000..da76088
 +internal fun isLowerRecoveryBitrate(currentKbps: Int?, candidateKbps: Int, lowKbps: Int): Boolean =
 +    candidateKbps > 0 && if (currentKbps == null) candidateKbps <= lowKbps else candidateKbps < currentKbps
 diff --git a/core/src/main/java/com/opentune/playback/PlaybackService.kt b/core/src/main/java/com/opentune/playback/PlaybackService.kt
-index 4571c6f..da55b9c 100644
+index 4571c6f..8be06bd 100644
 --- a/core/src/main/java/com/opentune/playback/PlaybackService.kt
 +++ b/core/src/main/java/com/opentune/playback/PlaybackService.kt
 @@ -31,6 +31,8 @@ import androidx.media3.exoplayer.ExoPlayer
@@ -1477,11 +1477,8 @@ index 4571c6f..da55b9c 100644
  import androidx.media3.session.MediaSession
  import androidx.media3.session.LibraryResult
  import com.opentune.data.radio.Radio
-@@ -362,13 +364,14 @@ class PlaybackService : MediaLibraryService() {
-         val songSources = SongSources(context)
-         val cached = songSources.cached
-         preloadCache = cached
--        val direct = songSources.direct
+@@ -365,10 +367,12 @@ class PlaybackService : MediaLibraryService() {
+         val direct = songSources.direct
          // Each song asks the load control every quarter megabyte, so its limits hold (see FineLoadingSources).
          val sources = FineLoadingSources(songSources.routing)
 +        val recoverySources = FineLoadingSources(songSources.recovery)
@@ -1493,7 +1490,7 @@ index 4571c6f..da55b9c 100644
                  val addonKey = externalStreamKeyOf(input)
                  val addon = addonKey?.let { ExternalStreams.get(mediaItem.mediaId, it) }?.takeIf { it.addonId != null }
                  if (addon != null) {
-@@ -429,19 +432,29 @@ class PlaybackService : MediaLibraryService() {
+@@ -429,19 +433,29 @@ class PlaybackService : MediaLibraryService() {
                  // Lossless for the song playing now, and for the next two readied ahead with Preload
                  // upcoming songs on (see prefetchAhead): any other song ExoPlayer opens early starts on
                  // YouTube or JioSaavn, and its FLAC is fetched once it plays (scheduleUpgrade).
@@ -1529,7 +1526,7 @@ index 4571c6f..da55b9c 100644
              }
          }
  
-@@ -516,11 +529,10 @@ class PlaybackService : MediaLibraryService() {
+@@ -516,11 +530,10 @@ class PlaybackService : MediaLibraryService() {
          }
          val renderers = renderersFor(dsp, exclusive = true, meterLevels = true)
  
@@ -1544,7 +1541,7 @@ index 4571c6f..da55b9c 100644
              .setBufferDurationsMsForLocalPlayback(5_000, FAR_BUFFER_MS, 250, 500)
              // The byte ceiling decides, not the time one: a whole song at CD
              // quality, a couple of minutes at 24-bit/96 kHz, so a fetched track is
-@@ -532,7 +544,11 @@ class PlaybackService : MediaLibraryService() {
+@@ -532,7 +545,11 @@ class PlaybackService : MediaLibraryService() {
              .setBackBuffer(BACK_BUFFER_MS, true)
              .build()
  
@@ -1556,7 +1553,7 @@ index 4571c6f..da55b9c 100644
              .setMediaSourceFactory(qualitySources)
              .setLoadControl(
                  LossyHoldBack(loadControl, LOSSY_AHEAD_MS * 1_000L, FLAC_AHEAD_MS * 1_000L,
-@@ -1360,6 +1376,8 @@ class PlaybackService : MediaLibraryService() {
+@@ -1360,6 +1377,8 @@ class PlaybackService : MediaLibraryService() {
          resumeCheck?.cancel()
          runCatching { unregisterReceiver(volumeReceiver) }
          networkCallback?.let { cb -> runCatching { getSystemService(android.net.ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) } }
@@ -1565,7 +1562,7 @@ index 4571c6f..da55b9c 100644
          networkCallback = null
          BitPerfectUsb.setWanted(false)
          scope.cancel()
-@@ -1623,6 +1641,12 @@ class PlaybackService : MediaLibraryService() {
+@@ -1623,6 +1642,12 @@ class PlaybackService : MediaLibraryService() {
              // Another app took the sound for good (a Reel, a Short): remembered, to play on when it's done.
              // Any other change (a pause or play by hand, the song's end) forgets it.
              pausedForOthersAt = if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS) SystemClock.elapsedRealtime() else 0L
@@ -1578,7 +1575,7 @@ index 4571c6f..da55b9c 100644
          }
  
          override fun onEvents(player: Player, events: Player.Events) {
-@@ -1739,6 +1763,7 @@ class PlaybackService : MediaLibraryService() {
+@@ -1739,6 +1764,7 @@ class PlaybackService : MediaLibraryService() {
          override fun onPlaybackStateChanged(playbackState: Int) {
              watchStall(playbackState)
              watchVideoStall(playbackState)
@@ -1586,7 +1583,7 @@ index 4571c6f..da55b9c 100644
              if (playbackState == Player.STATE_READY) {
                  updateExternalStats()
                  healVideoMode()
-@@ -1801,6 +1826,7 @@ class PlaybackService : MediaLibraryService() {
+@@ -1801,6 +1827,7 @@ class PlaybackService : MediaLibraryService() {
              val external = item?.localConfiguration?.uri?.let(::externalStreamKeyOf) != null
              if (external) Log.e(TAG, "External playback failed: ${error.errorCodeName}")
              else Log.e(TAG, "Playback error on ${item?.mediaId}: ${error.errorCodeName}", error)
@@ -1594,7 +1591,7 @@ index 4571c6f..da55b9c 100644
              recover(error)
          }
      }
-@@ -2225,7 +2251,7 @@ class PlaybackService : MediaLibraryService() {
+@@ -2225,7 +2252,7 @@ class PlaybackService : MediaLibraryService() {
          // Video mode is a rendition the user picked: upgrading it away would
          // swap the picture out from under them mid-song. Its audio side
          // already went through the factory's own source choice.
@@ -1603,7 +1600,7 @@ index 4571c6f..da55b9c 100644
          fun alreadyExternal(): Boolean {
              val key = externalStreamKeyOf(selectedUri(uri)) ?: return false
              // Only a stream known to be lossless: one no longer on record used to count too,
-@@ -2509,9 +2535,16 @@ class PlaybackService : MediaLibraryService() {
+@@ -2509,9 +2536,16 @@ class PlaybackService : MediaLibraryService() {
       * still moves onto its FLAC once it's sounding (see [scheduleUpgrade]). Local, server and
       * downloaded songs are left alone.
       */
@@ -1621,7 +1618,7 @@ index 4571c6f..da55b9c 100644
          val upcoming = upcomingItems(player)
          val plan = planQueue(player, upcoming)
          val songs = upcoming.map { it.toSong() }
-@@ -2544,7 +2577,7 @@ class PlaybackService : MediaLibraryService() {
+@@ -2544,7 +2578,7 @@ class PlaybackService : MediaLibraryService() {
       */
      private fun planQueue(player: ExoPlayer, upcoming: List<MediaItem> = upcomingItems(player)): QueuePlan {
          val pb = AppSettings.playback.value
@@ -1630,7 +1627,7 @@ index 4571c6f..da55b9c 100644
              val liked = LibraryStore.liked.value
              val history = PreloadHistory.of(History.records.value, liked) { liked.mapTo(HashSet()) { it.videoId } }
              val chances = upcoming.mapIndexed { i, item ->
-@@ -2559,7 +2592,8 @@ class PlaybackService : MediaLibraryService() {
+@@ -2559,7 +2593,8 @@ class PlaybackService : MediaLibraryService() {
          }
          val bufferChanged = plan.nextBufferUs != queuePlan.nextBufferUs
          queuePlan = plan
@@ -1640,7 +1637,7 @@ index 4571c6f..da55b9c 100644
          return plan
      }
  
-@@ -2575,7 +2609,7 @@ class PlaybackService : MediaLibraryService() {
+@@ -2575,7 +2610,7 @@ class PlaybackService : MediaLibraryService() {
              val duration = p.duration
              PreloadGate.holds(
                  choosing = token != null && startupSelections[token]?.selected == null,
@@ -1649,7 +1646,7 @@ index 4571c6f..da55b9c 100644
                  playing = p.isPlaying,
                  aheadMs = p.totalBufferedDuration,
                  remainingMs = if (duration == C.TIME_UNSET) Long.MAX_VALUE else duration - p.currentPosition,
-@@ -2665,9 +2699,12 @@ class PlaybackService : MediaLibraryService() {
+@@ -2665,9 +2700,12 @@ class PlaybackService : MediaLibraryService() {
      /** How a queue item with [uri] was opened, for [aheadToStartOnFlac]. */
      private fun openedAs(uri: Uri?): AheadOpened {
          if (uri == null) return AheadOpened.NOT_YET
@@ -1664,7 +1661,7 @@ index 4571c6f..da55b9c 100644
      }
  
      /** Startup tokens of songs ahead already looked up again by [lookAgainPreloaded]. */
-@@ -3224,11 +3261,15 @@ class PlaybackService : MediaLibraryService() {
+@@ -3224,11 +3262,15 @@ class PlaybackService : MediaLibraryService() {
              Subsonic.isSubsonic(item.mediaId) -> "Your music server"
              com.opentune.data.telegram.Telegram.isTelegram(item.mediaId) -> "Telegram"
              uri?.scheme == "file" -> downloaded?.source?.let { "$it · downloaded" } ?: "Downloaded file"
@@ -1682,7 +1679,7 @@ index 4571c6f..da55b9c 100644
              selectionDetail = if (item != null && uri?.let(::videoIdOf) != null && uri.let(::startupToken) == null)
                  ExternalStreams.selectionDetail(item.mediaId) else null, mediaId = item?.mediaId))
      }
-@@ -3285,7 +3326,7 @@ class PlaybackService : MediaLibraryService() {
+@@ -3285,7 +3327,7 @@ class PlaybackService : MediaLibraryService() {
          val player = target ?: (mediaSession?.player as? ExoPlayer) ?: return
          // The network may have changed with it: the next song's buffer depends on it.
          planQueue(player)
@@ -1691,7 +1688,7 @@ index 4571c6f..da55b9c 100644
          player.preloadConfiguration =
              if (durationUs > 0) ExoPlayer.PreloadConfiguration(durationUs) else ExoPlayer.PreloadConfiguration.DEFAULT
          if (AppSettings.playback.value.preloadUpcoming) warmNeighbours()
-@@ -3309,6 +3350,10 @@ class PlaybackService : MediaLibraryService() {
+@@ -3309,6 +3351,10 @@ class PlaybackService : MediaLibraryService() {
          // searches run independently, so next/previous do not repeat resolution.
          if (!AppSettings.playback.value.preloadUpcoming) return
          val player = mediaSession?.player ?: return
@@ -1702,7 +1699,7 @@ index 4571c6f..da55b9c 100644
          val timeline = player.currentTimeline
          if (timeline.isEmpty) return
          val current = player.currentMediaItemIndex
-@@ -3631,6 +3676,16 @@ class PlaybackService : MediaLibraryService() {
+@@ -3631,6 +3677,16 @@ class PlaybackService : MediaLibraryService() {
      // ---- Autoplay ----------------------------------------------------------------
  
      private var networkCallback: android.net.ConnectivityManager.NetworkCallback? = null
@@ -1719,7 +1716,7 @@ index 4571c6f..da55b9c 100644
  
      /**
       * The connection coming back while the queue waits at its end for radio: ask again now,
-@@ -3638,6 +3693,13 @@ class PlaybackService : MediaLibraryService() {
+@@ -3638,6 +3694,13 @@ class PlaybackService : MediaLibraryService() {
       */
      private fun networkWatch() {
          val manager = getSystemService(android.net.ConnectivityManager::class.java) ?: return
@@ -1733,7 +1730,7 @@ index 4571c6f..da55b9c 100644
          val callback = object : android.net.ConnectivityManager.NetworkCallback() {
              override fun onAvailable(network: android.net.Network) {
                  scope.launch {
-@@ -3647,11 +3709,15 @@ class PlaybackService : MediaLibraryService() {
+@@ -3647,11 +3710,15 @@ class PlaybackService : MediaLibraryService() {
                      exhaustedSeeds.clear()
                      extendQueueIfNeeded()
                  }
@@ -1751,7 +1748,7 @@ index 4571c6f..da55b9c 100644
              }
          }
          if (runCatching { manager.registerDefaultNetworkCallback(callback) }.isSuccess) networkCallback = callback
-@@ -3826,41 +3892,96 @@ class PlaybackService : MediaLibraryService() {
+@@ -3826,41 +3893,96 @@ class PlaybackService : MediaLibraryService() {
      private var stallJob: Job? = null
  
      /**
@@ -1868,7 +1865,7 @@ index 4571c6f..da55b9c 100644
      private var videoStallJob: Job? = null
  
      /**
-@@ -3888,8 +4009,10 @@ class PlaybackService : MediaLibraryService() {
+@@ -3888,8 +4010,10 @@ class PlaybackService : MediaLibraryService() {
          val at = player.currentPosition
          videoStallJob = scope.launch {
              delay(VIDEO_STALL_MS)
@@ -1881,7 +1878,7 @@ index 4571c6f..da55b9c 100644
              if (!StreamResolver.stepDownVideo(item.mediaId)) return@launch
              Log.w(TAG, "Music video for ${item.mediaId} stalled for ${VIDEO_STALL_MS}ms at ${at}ms; stepping its picture down")
              val index = player.currentMediaItemIndex
-@@ -3942,8 +4065,7 @@ class PlaybackService : MediaLibraryService() {
+@@ -3942,8 +4066,7 @@ class PlaybackService : MediaLibraryService() {
  
      private var offlineRecovery: Job? = null
  
@@ -1891,7 +1888,7 @@ index 4571c6f..da55b9c 100644
  
      private fun recover(error: PlaybackException) {
          val player = mediaSession?.player as? ExoPlayer ?: return
-@@ -3989,27 +4111,29 @@ class PlaybackService : MediaLibraryService() {
+@@ -3989,27 +4112,29 @@ class PlaybackService : MediaLibraryService() {
              player.prepare()
              return
          }
@@ -1937,7 +1934,7 @@ index 4571c6f..da55b9c 100644
          val chosenHeight = raw?.let(::videoHeightOf) ?: 0
          if (raw != null && chosenHeight > 0 && (isVideoUri(raw) || isVideoOnlyUri(raw))) {
              // A size the listener chose wouldn't play (this phone couldn't decode it after all,
-@@ -4074,9 +4198,6 @@ class PlaybackService : MediaLibraryService() {
+@@ -4074,9 +4199,6 @@ class PlaybackService : MediaLibraryService() {
              upgradeAgainSoon(mediaId)
              return
          }
@@ -1947,7 +1944,7 @@ index 4571c6f..da55b9c 100644
          if (!permanent && retriedMediaId != mediaId) {
              Log.w(TAG, "Retrying $mediaId after ${error.errorCodeName}")
              retriedMediaId = mediaId
-@@ -4115,7 +4236,7 @@ class PlaybackService : MediaLibraryService() {
+@@ -4115,7 +4237,7 @@ class PlaybackService : MediaLibraryService() {
              if (player.isPlaying && player.currentMediaItem?.mediaId == id) {
                  failedInRow = 0
                  retriedMediaId = null
@@ -1956,7 +1953,7 @@ index 4571c6f..da55b9c 100644
              }
          }
      }
-@@ -4221,8 +4342,7 @@ class PlaybackService : MediaLibraryService() {
+@@ -4221,8 +4343,7 @@ class PlaybackService : MediaLibraryService() {
          const val AUDITION_TIMEOUT_MS = 12_000L
          /** Network and input errors (Media3's 2000s): what a lost connection fails with. */
          val IO_ERRORS = 2000..2999
