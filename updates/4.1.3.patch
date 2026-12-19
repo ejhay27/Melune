@@ -1,0 +1,1215 @@
+diff --git a/MELUNE-OTA.md b/MELUNE-OTA.md
+index c57c21010fe0892416f5692fc0168af873cd2009..6be28e5e1957fe4410d4e990cc7ee416248a41bf 100644
+--- a/MELUNE-OTA.md
++++ b/MELUNE-OTA.md
+@@ -1,6 +1,6 @@
+-# Melune 1.1.2 OTA
++# Melune OTA
+ 
+-Phone-only optional updates. The initial host is the existing public ejhay27/Melune GitHub Releases repository. Users download and install inside the app; no browser login or GitHub visit. Android may request permission to install unknown apps and always receives a user-action-required install session. The app rejects invalid manifests, checks package/version/size/SHA-256 and same-certificate compatibility before handing to the installer. Downloads resume when the host supports HTTP Range. Automatic checks use existing WorkManager, 12-hour background cadence and a six-hour foreground throttle; settings allow opting out. No forced update or upstream update lock.
++Phone-only optional updates. The initial host is the existing public ejhay27/Melune GitHub Releases repository. Users download and install inside the app; no browser login or GitHub visit. Android may request permission to install unknown apps and always receives a user-action-required install session. The app rejects invalid manifests, checks package/version/size/SHA-256 and same-certificate compatibility before handing to the installer. A user-requested download runs as unique WorkManager work; closing the dialog, going Home, or recreating the app does not cancel it. The APK and partial bytes live in app-private, non-backup storage. Android may suspend work after a force stop; reopen Melune for Android to reschedule it. On network loss, the worker retries with HTTP Range when supported, otherwise safely restarts when the server actually sends a complete file. Settings → Check for updates shows saved progress and offers a separate Install update button after verification. Downloads do not require sign-in; the app never silently installs itself. Automatic checks use existing WorkManager, 12-hour background cadence and a six-hour foreground throttle; settings allow opting out. No forced update or upstream update lock.
+ 
+ ## One-time signing setup (on your own trusted device)
+ 
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 902256054d5d93a8e96d77e8c29a03a70e23ceaf..3f884a14534458ac282e10f94144637ba9241c10 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -20,8 +20,8 @@ android {
+         applicationId = "com.opentune"
+         minSdk = 26
+         targetSdk = 36
+-        versionCode = 70
+-        versionName = "4.1.2"
++        versionCode = 71
++        versionName = "4.1.3"
+         // This version's store changelog, shown as What's new when a release
+         // goes out before the app's own notes for it are written.
+         val changelog = rootProject.file("fastlane/metadata/android/en-US/changelogs/$versionCode.txt")
+diff --git a/app/src/main/java/com/opentune/ui/AppRoot.kt b/app/src/main/java/com/opentune/ui/AppRoot.kt
+index c4c2c4d0742e1c0e07c3fd35ac8c6e1db2579828..aae67c6c2c094f284927b71c8f7730c58d103975 100644
+--- a/app/src/main/java/com/opentune/ui/AppRoot.kt
++++ b/app/src/main/java/com/opentune/ui/AppRoot.kt
+@@ -225,7 +225,7 @@ fun AppRoot(vm: PlayerViewModel) {
+     update?.let { r ->
+         com.opentune.ui.settings.UpdateDialog(
+             r,
+-            onDismiss = { com.opentune.data.UpdateCheck.skip(appContext, r.version); update = null },
++            onDismiss = { update = null },
+             onNotNow = { shown -> com.opentune.data.UpdateCheck.skip(appContext, shown.version); update = null },
+         )
+     }
+diff --git a/app/src/main/java/com/opentune/ui/settings/SettingsScreen.kt b/app/src/main/java/com/opentune/ui/settings/SettingsScreen.kt
+index a157c8df570108696f9f128a94b1c7f07169b189..c6a0457628539c41c1135498b81f03c269cc6e2d 100644
+--- a/app/src/main/java/com/opentune/ui/settings/SettingsScreen.kt
++++ b/app/src/main/java/com/opentune/ui/settings/SettingsScreen.kt
+@@ -76,6 +76,7 @@ import coil3.SingletonImageLoader
+ import com.opentune.BuildConfig
+ import com.opentune.data.LogExport
+ import com.opentune.data.UpdateCheck
++import com.opentune.data.UpdateDownload
+ import com.opentune.data.Updater
+ import com.opentune.data.account.AccountStore
+ import com.opentune.data.download.DownloadState
+@@ -2188,9 +2189,18 @@ private fun settingsSections(
+                 Entry("Delete downloaded updates", "apk update installer free space") {
+                     NavRow("Delete downloaded updates", {
+                         scope.launch {
+-                            withContext(Dispatchers.IO) { Updater.deleteCached(context) }
+-                            updateBytes = 0
+-                            message = "Downloaded updates deleted."
++                            try {
++                                if (UpdateDownload.remove(context.applicationContext)) {
++                                    updateBytes = 0
++                                    message = "Downloaded updates deleted."
++                                } else {
++                                    message = "Pause the update before deleting its download."
++                                }
++                            } catch (e: kotlinx.coroutines.CancellationException) {
++                                throw e
++                            } catch (e: Exception) {
++                                message = "Android could not delete the saved update."
++                            }
+                         }
+                     }, summary = if (updateBytes > 0) com.opentune.i18n.Tr.f("Using {0}", Formatter.formatShortFileSize(context, updateBytes)) else "None kept", icon = ImageVector.vectorResource(AppIcons.DeleteSweep))
+                 },
+@@ -2357,7 +2367,7 @@ private fun settingsSections(
+                 },
+                 Entry("Check for updates", "new version release download") {
+                     NavRow("Check for updates", {
+-                        // A release already found opens at once; Update still looks for a newer one first.
++                        // A release already found opens at once so saved progress works offline.
+                         pendingUpdate?.let { update = it; return@NavRow }
+                         checkingUpdates = true
+                         scope.launch {
+@@ -2372,7 +2382,7 @@ private fun settingsSections(
+                                 checkingUpdates = false
+                             }
+                         }
+-                    }, summary = pendingUpdate?.let { com.opentune.i18n.Tr.f("Melune {0} is ready to install. You have {1}.", it.version, BuildConfig.VERSION_NAME) } ?: com.opentune.i18n.Tr.f("Current version: {0}", BuildConfig.VERSION_NAME), icon = ImageVector.vectorResource(AppIcons.Update), dot = pendingUpdate != null, busy = checkingUpdates)
++                    }, summary = pendingUpdate?.let { com.opentune.i18n.Tr.f("Melune {0} is available. You have {1}.", it.version, BuildConfig.VERSION_NAME) } ?: com.opentune.i18n.Tr.f("Current version: {0}", BuildConfig.VERSION_NAME), icon = ImageVector.vectorResource(AppIcons.Update), dot = pendingUpdate != null, busy = checkingUpdates)
+                 },
+                 Entry("Check for updates automatically", "update new version release auto") {
+                     ToggleRow("Check for updates automatically", ui.checkForUpdates, { v -> AppSettings.updateUi { it.copy(checkForUpdates = v) }; com.opentune.data.UpdateCheck.schedule(context) }, summary = "Check periodically for new Melune releases", icon = ImageVector.vectorResource(AppIcons.Autorenew))
+diff --git a/app/src/main/java/com/opentune/ui/settings/UpdateDialog.kt b/app/src/main/java/com/opentune/ui/settings/UpdateDialog.kt
+index 30872fb67a81242815e1f1a655caa69bf906f9bb..714b6ddc372ebf48f64440e541e3cbda37694ad0 100644
+--- a/app/src/main/java/com/opentune/ui/settings/UpdateDialog.kt
++++ b/app/src/main/java/com/opentune/ui/settings/UpdateDialog.kt
+@@ -5,7 +5,6 @@ import com.opentune.ui.theme.AppShapes
+ import com.opentune.ui.theme.tabular
+ import android.content.Intent
+ import android.text.format.Formatter
+-import androidx.compose.foundation.clickable
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.Row
+ import androidx.compose.foundation.layout.Arrangement
+@@ -13,7 +12,6 @@ import androidx.compose.foundation.layout.Spacer
+ import androidx.compose.foundation.layout.size
+ import androidx.compose.foundation.layout.height
+ import androidx.compose.foundation.background
+-import androidx.compose.foundation.shape.RoundedCornerShape
+ import androidx.compose.ui.draw.clip
+ import androidx.compose.ui.Alignment
+ import androidx.compose.material3.Button
+@@ -31,6 +29,7 @@ import androidx.compose.material3.LinearProgressIndicator
+ import androidx.compose.material3.MaterialTheme
+ import com.opentune.ui.theme.Text
+ import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.mutableStateOf
+ import androidx.compose.runtime.remember
+@@ -42,55 +41,118 @@ import androidx.compose.ui.unit.dp
+ import androidx.core.net.toUri
+ import com.opentune.BuildConfig
+ import com.opentune.data.UpdateCheck
++import com.opentune.data.UpdateDownload
+ import com.opentune.data.Updater
+-import com.opentune.ui.components.FloatingDialog
+-import com.opentune.ui.components.SheetButton
+ import kotlinx.coroutines.CancellationException
+-import kotlinx.coroutines.Job
+ import kotlinx.coroutines.launch
+ import androidx.compose.ui.graphics.vector.ImageVector
+ import androidx.compose.ui.res.vectorResource
+ import com.opentune.ui.theme.AppIcons
+ 
+-/**
+- * Downloading a release's APK and handing it to Android's installer, with the
+- * progress and the error to show: the update dialog's and the update lock's.
+- */
+-internal class UpdateInstall(private val context: android.content.Context, private val scope: kotlinx.coroutines.CoroutineScope, found: UpdateCheck.Release) {
+-    /** Swapped for a newer release if one came out since it was found. */
+-    var release by mutableStateOf(found)
+-    var progress by mutableStateOf<Float?>(null)
+-    var error by mutableStateOf<String?>(null)
+-    var kept by mutableStateOf(Updater.cachedBytes(context))
+-    private var job: Job? = null
++/** UI observes persisted work. Only the explicit system install step needs this screen. */
++internal class UpdateInstall(
++    private val context: android.content.Context,
++    private val scope: kotlinx.coroutines.CoroutineScope,
++    val release: UpdateCheck.Release,
++) {
++    var status by mutableStateOf(UpdateDownload.Status())
++    var refresh by mutableStateOf(0)
++        private set
++    private var localError by mutableStateOf<String?>(null)
++    private var switching by mutableStateOf(false)
++    var installing by mutableStateOf(false)
++        private set
++
++    val active get() = status.active || switching
++    val progress get() = status.saved.progress.takeIf { status.active || status.saved.bytes > 0L }
++    val error get() = localError ?: status.error
++    val kept get() = status.saved.bytes
++    val ready get() = status.saved.ready
++    val action get() = when {
++        installing -> "Opening Android installer…"
++        status.running -> "Downloading…"
++        active -> "Download queued"
++        ready -> "Install update"
++        kept > 0L -> "Resume download"
++        else -> "Download update"
++    }
++
++    fun observe() = UpdateDownload.observe(context.applicationContext, release)
+ 
+     fun start(onHandedOver: () -> Unit = {}) {
+-        if (!Updater.canInstall(context)) {
+-            runCatching { context.startActivity(Updater.allowInstallsIntent(context)) }
+-            error = "Allow Melune to install apps, then tap Update again."
++        if (active || installing) return
++        localError = null
++        if (ready) {
++            if (!Updater.canInstall(context)) {
++                runCatching { context.startActivity(Updater.allowInstallsIntent(context)) }
++                localError = "Allow Melune to install apps, then tap Install update again."
++                return
++            }
++            installing = true
++            scope.launch {
++                try {
++                    Updater.installReady(context, release)
++                    onHandedOver()
++                } catch (e: CancellationException) {
++                    throw e
++                } catch (e: Exception) {
++                    localError = if (e is java.io.IOException) e.message else null
++                    if (localError == null) localError = "Android could not open the installer. Try again or use the release page."
++                } finally {
++                    installing = false
++                    refresh++
++                }
++            }
+             return
+         }
+-        error = null
+-        progress = 0f
+-        job = scope.launch {
++        switching = true
++        scope.launch {
++            try {
++                UpdateDownload.start(context.applicationContext, release)
++                // Keep the button disabled until the durable job is observable.
++                status = status.copy(active = true, error = null)
++            } catch (e: CancellationException) {
++                throw e
++            } catch (e: Exception) {
++                localError = "Android could not queue the download. Reopen Melune or use the release page."
++            } finally {
++                switching = false
++                refresh++
++            }
++        }
++    }
++
++    fun pause() {
++        if (switching) return
++        switching = true
++        scope.launch {
+             try {
+-                release = UpdateCheck.newest(context, release)
+-                val file = Updater.download(context, release) { p -> progress = p }
+-                // Off the main thread: it copies the whole APK into the installer, which froze the screen.
+-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Updater.install(context, file) }
+-                onHandedOver()
++                UpdateDownload.pause(context.applicationContext, release)
+             } catch (e: CancellationException) {
+                 throw e
+             } catch (e: Exception) {
+-                error = e.message ?: "Download failed"
++                localError = "Android could not pause the download. Try again."
+             } finally {
+-                progress = null
+-                kept = Updater.cachedBytes(context)
++                switching = false
++                refresh++
+             }
+         }
+     }
+ 
+-    fun cancel() { job?.cancel() }
++    fun remove() {
++        scope.launch {
++            try {
++                if (UpdateDownload.remove(context.applicationContext)) localError = null
++                else localError = "Pause the download before removing the saved update."
++            } catch (e: CancellationException) {
++                throw e
++            } catch (e: Exception) {
++                localError = "Android could not delete the saved update."
++            } finally {
++                refresh++
++            }
++        }
++    }
+ 
+     fun openReleasePage() {
+         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, release.page.toUri())) }
+@@ -101,7 +163,11 @@ internal class UpdateInstall(private val context: android.content.Context, priva
+ internal fun rememberUpdateInstall(found: UpdateCheck.Release): UpdateInstall {
+     val context = LocalContext.current
+     val scope = rememberCoroutineScope()
+-    return remember(found) { UpdateInstall(context, scope, found) }
++    val install = remember(context, found) { UpdateInstall(context, scope, found) }
++    LaunchedEffect(install, install.refresh) {
++        install.observe().collect { install.status = it }
++    }
++    return install
+ }
+ 
+ /**
+@@ -114,7 +180,6 @@ fun UpdateDialog(found: UpdateCheck.Release, onDismiss: () -> Unit, onNotNow: (U
+     val context = LocalContext.current
+     val install = rememberUpdateInstall(found)
+     val release = install.release
+-    val progress = install.progress
+     val error = install.error
+     val kept = install.kept
+     val apk = release.apk
+@@ -123,20 +188,23 @@ fun UpdateDialog(found: UpdateCheck.Release, onDismiss: () -> Unit, onNotNow: (U
+     FloatingCard(
+         onDismiss = onDismiss,
+         title = "A new Melune",
+-        dismissible = progress == null,
++        dismissible = !install.installing,
+         actions = {
+             Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
+-                Button(enabled = progress == null, onClick = {
++                Button(enabled = !install.active && !install.installing, onClick = {
+                     if (apk == null) {
+                         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, release.page.toUri())) }
+                         onDismiss()
+                     } else start()
+                 }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+-                    Text(if (progress != null) "Downloading…" else if (apk == null) "Open release page" else "Update Melune")
++                    Text(if (apk == null) "Open release page" else install.action)
++                }
++                if (install.active) {
++                    TextButton(onClick = install::pause, modifier = Modifier.fillMaxWidth()) { Text("Pause download") }
++                    TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("Keep downloading in background") }
++                } else {
++                    TextButton(onClick = { onNotNow(release) }, enabled = !install.installing, modifier = Modifier.fillMaxWidth()) { Text("Not now") }
+                 }
+-                TextButton(onClick = {
+-                    if (progress != null) install.cancel() else onNotNow(release)
+-                }, modifier = Modifier.fillMaxWidth()) { Text(if (progress != null) "Cancel download" else "Not now") }
+             }
+         },
+     ) {
+@@ -157,13 +225,13 @@ fun UpdateDialog(found: UpdateCheck.Release, onDismiss: () -> Unit, onNotNow: (U
+                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                         }
+                     }
+-                    progress?.let { p ->
+-                        LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+-                        Text(com.opentune.i18n.Tr.f("Downloading · {0}%", (p * 100).toInt()), style = MaterialTheme.typography.labelMedium.tabular)
+-                    }
+-                    if (progress == null && kept > 0) TextButton(onClick = { Updater.deleteCached(context); install.kept = 0 }) {
++                    UpdateProgress(install)
++                    if (!install.active && !install.installing && kept > 0L) TextButton(onClick = install::remove) {
+                         Text(com.opentune.i18n.Tr.f("Remove saved update ({0})", Formatter.formatShortFileSize(context, kept)))
+                     }
++                    if (!install.active && !install.installing && !install.ready) TextButton(onClick = install::openReleasePage) {
++                        Text("Download from the release page")
++                    }
+                 }
+             }
+             error?.let {
+@@ -175,3 +243,22 @@ fun UpdateDialog(found: UpdateCheck.Release, onDismiss: () -> Unit, onNotNow: (U
+         }
+     }
+ }
++
++
++@Composable
++internal fun UpdateProgress(install: UpdateInstall) {
++    val tr = com.opentune.i18n.Tr
++    if (install.ready) {
++        Text("Download verified. Ready to install.", style = MaterialTheme.typography.labelMedium)
++        return
++    }
++    install.progress?.let { p ->
++        LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
++        val label = when {
++            install.status.running -> tr.f("Downloading · {0}%", (p * 100).toInt())
++            install.active -> tr.f("Waiting to start or retry · {0}% saved", (p * 100).toInt())
++            else -> tr.f("Saved · {0}%", (p * 100).toInt())
++        }
++        Text(label, style = MaterialTheme.typography.labelMedium.tabular)
++    }
++}
+diff --git a/app/src/main/java/com/opentune/ui/settings/UpdateRequiredScreen.kt b/app/src/main/java/com/opentune/ui/settings/UpdateRequiredScreen.kt
+index 439d3638b1e10c78a2a2f121c531bf6b6950caf7..88b17e0fd955f507ee8a88b0729ecda850d3bda3 100644
+--- a/app/src/main/java/com/opentune/ui/settings/UpdateRequiredScreen.kt
++++ b/app/src/main/java/com/opentune/ui/settings/UpdateRequiredScreen.kt
+@@ -2,7 +2,6 @@ package com.opentune.ui.settings
+ 
+ import com.opentune.ui.theme.AppShapes
+ 
+-import com.opentune.ui.theme.tabular
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Column
+@@ -16,7 +15,6 @@ import androidx.compose.foundation.rememberScrollState
+ import androidx.compose.foundation.shape.RoundedCornerShape
+ import androidx.compose.foundation.verticalScroll
+ import androidx.compose.material3.Button
+-import androidx.compose.material3.LinearProgressIndicator
+ import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.Surface
+ import com.opentune.ui.theme.Text
+@@ -41,7 +39,6 @@ import com.opentune.ui.components.ReleaseNotes
+ fun UpdateRequiredScreen(found: UpdateCheck.Release, behind: Int) {
+     val install = rememberUpdateInstall(found)
+     val release = install.release
+-    val progress = install.progress
+     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+         Column(
+             Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 32.dp),
+@@ -56,24 +53,21 @@ fun UpdateRequiredScreen(found: UpdateCheck.Release, behind: Int) {
+                 )
+                 ReleaseHero(release.version, com.opentune.i18n.Tr.f("Required update · you have {0}", BuildConfig.VERSION_NAME))
+                 Button(
+-                    enabled = progress == null,
++                    enabled = !install.active && !install.installing,
+                     onClick = { if (release.apk == null) install.openReleasePage() else install.start() },
+                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                 ) {
+-                    Text(if (progress != null) "Downloading…" else if (release.apk == null) "Open release page" else com.opentune.i18n.Tr.f("Update to {0}", release.version))
+-                }
+-                progress?.let { p ->
+-                    LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+-                    Text(com.opentune.i18n.Tr.f("Downloading · {0}%", (p * 100).toInt()), style = MaterialTheme.typography.labelMedium.tabular)
+-                    TextButton(onClick = install::cancel, modifier = Modifier.fillMaxWidth()) { Text("Cancel download") }
++                    Text(if (release.apk == null) "Open release page" else install.action)
+                 }
++                UpdateProgress(install)
++                if (install.active) TextButton(onClick = install::pause, modifier = Modifier.fillMaxWidth()) { Text("Pause download") }
+                 install.error?.let {
+                     Text(
+                         it, color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium,
+                         modifier = Modifier.fillMaxWidth().clip(AppShapes.medium).background(MaterialTheme.colorScheme.errorContainer).padding(16.dp),
+                     )
+                 }
+-                if (progress == null && release.apk != null) {
++                if (!install.active && release.apk != null) {
+                     // For a phone that can't install it here (an app store's build, a blocked installer).
+                     TextButton(onClick = install::openReleasePage, modifier = Modifier.fillMaxWidth()) { Text("Download from the release page") }
+                 }
+diff --git a/core/src/main/java/com/opentune/data/OtaResponse.kt b/core/src/main/java/com/opentune/data/OtaResponse.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..d80064edeeaeb8dd14d7a253f9f8cdf4a2b21f2a
+--- /dev/null
++++ b/core/src/main/java/com/opentune/data/OtaResponse.kt
+@@ -0,0 +1,66 @@
++package com.opentune.data
++
++import java.io.File
++import java.io.FileOutputStream
++import java.io.IOException
++import java.io.InputStream
++
++/** A short, user-facing reason, rather than a potentially opaque transport or database exception. */
++internal class UpdateDownloadIssue(message: String, val retryable: Boolean = false) : IOException(message)
++
++internal object OtaResponse {
++    data class Plan(val offset: Long, val append: Boolean)
++
++    /**
++     * A full response may replace a partial, never append to it. A mismatched
++     * range on resume gets one clean request without Range; do not modify the
++     * file until a usable response arrives.
++     */
++    fun plan(code: Int, contentRange: String?, contentLength: Long, encoding: String?, offset: Long, total: Long): Plan? {
++        if (code == 408 || code == 429 || code in 500..599) {
++            throw UpdateDownloadIssue("The update server is temporarily unavailable (HTTP $code).", retryable = true)
++        }
++        if (code == 404 || code == 410) throw UpdateDownloadIssue("This update isn't on the server. Check for updates again.")
++        if (encoding != null && !encoding.equals("identity", ignoreCase = true)) {
++            if (offset > 0) return null
++            throw UpdateDownloadIssue("The update server sent an unexpected file format.")
++        }
++        return when (code) {
++            200 -> if (contentLength == -1L || contentLength == total) Plan(0L, false)
++            else if (offset > 0) null else throw UpdateDownloadIssue("The update server sent the wrong file size.")
++            206 -> if (offset > 0 && contentRange == "bytes $offset-${total - 1}/$total" &&
++                (contentLength == -1L || contentLength == total - offset)
++            ) Plan(offset, true) else if (offset > 0) null else throw UpdateDownloadIssue("The update server sent an unexpected partial file.")
++            416 -> if (offset > 0) null else throw UpdateDownloadIssue("The update server couldn't send this file (HTTP 416).")
++            else -> throw UpdateDownloadIssue("Couldn't download the update (HTTP $code). Try the release page.")
++        }
++    }
++
++    /** Keep successfully written bytes after a temporary disconnection or cancellation. */
++    suspend fun receive(input: InputStream, part: File, plan: Plan, total: Long, progress: suspend (Long) -> Unit) {
++        var done = plan.offset
++        try {
++            FileOutputStream(part, plan.append).use { out ->
++                val buffer = ByteArray(64 * 1024)
++                while (true) {
++                    progress(done)
++                    val n = input.read(buffer)
++                    if (n < 0) break
++                    if (done + n > total) {
++                        // Roll back unbounded/invalid bytes: never promote or append beyond the manifest.
++                        throw UpdateDownloadIssue("The update server sent more data than expected.")
++                    }
++                    try {
++                        out.write(buffer, 0, n)
++                    } catch (e: IOException) {
++                        throw UpdateDownloadIssue("Couldn't write the update. Check your free storage.")
++                    }
++                    done += n
++                }
++            }
++        } catch (e: java.io.FileNotFoundException) {
++            throw UpdateDownloadIssue("Couldn't open storage for the update. Check your free storage.")
++        }
++        if (done != total) throw UpdateDownloadIssue("The connection ended before the update finished.", retryable = true)
++    }
++}
+diff --git a/core/src/main/java/com/opentune/data/UpdateCheck.kt b/core/src/main/java/com/opentune/data/UpdateCheck.kt
+index 14a2ef806b6f027dffeec312b38da0dc23880d43..cdab294221326634e5f105c70351bd3ae98a7cd8 100644
+--- a/core/src/main/java/com/opentune/data/UpdateCheck.kt
++++ b/core/src/main/java/com/opentune/data/UpdateCheck.kt
+@@ -46,6 +46,7 @@ object UpdateCheck {
+     // Melune has no independent release feed yet. Never offer upstream APKs as Melune updates.
+     internal const val FORK_UPDATES_ENABLED = true
+     private const val MELUNE_BASE = "https://github.com/ejhay27/Melune/releases"
++    internal fun apkUrl(version: String) = "$MELUNE_BASE/download/v$version/Melune-v$version-universal.apk"
+     private const val MANIFEST = "$MELUNE_BASE/latest/download/latest.json"
+     private fun supported(context: Context) = context.packageName == "com.opentune" && !context.packageManager.hasSystemFeature("android.hardware.type.watch")
+     private const val LATEST = "https://api.github.com/repos/justshivv/Opentune/releases/latest"
+@@ -110,8 +111,7 @@ object UpdateCheck {
+         val bytes = obj.str("bytes")?.toLongOrNull()?.takeIf { it in 1..500_000_000L } ?: return null
+         val hash = obj.str("sha256")?.takeIf { it.matches(Regex("[a-fA-F0-9]{64}")) } ?: return null
+         val name = "Melune-v$version-universal.apk"
+-        val base = "$MELUNE_BASE/download/v$version"
+-        return Release(version, "$MELUNE_BASE/tag/v$version", obj.str("notes").orEmpty().take(16000), Asset(name, "$base/$name", bytes), null, code, hash.lowercase())
++        return Release(version, "$MELUNE_BASE/tag/v$version", obj.str("notes").orEmpty().take(16000), Asset(name, apkUrl(version), bytes), null, code, hash.lowercase())
+     }
+ 
+     private val _pending = MutableStateFlow<Release?>(null)
+@@ -126,12 +126,11 @@ object UpdateCheck {
+         val prefs = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
+         if (!FORK_UPDATES_ENABLED || !supported(context)) {
+             forget(prefs)
+-            Updater.deleteCached(context)
+             return
+         }
+         val known = found(prefs)
+-        if (known != null && !isNewer(known.version, BuildConfig.VERSION_NAME)) prefs.edit { remove(K_FOUND) }
+-        _pending.value = known?.takeIf { isNewer(it.version, BuildConfig.VERSION_NAME) }
++        _pending.value = known ?: found(prefs, K_DOWNLOAD)
++        if (found(prefs, K_DOWNLOAD) == null) prefs.edit { remove(K_DOWNLOAD) }
+         Updater.clearInstalled(context)
+     }
+ 
+@@ -198,7 +197,7 @@ object UpdateCheck {
+                 is Result.Failed -> Log.w(TAG, "Update check failed: ${result.reason}")
+             }
+         }
+-        val release = found(prefs)?.takeIf { isNewer(it.version, BuildConfig.VERSION_NAME) } ?: return null
++        val release = found(prefs) ?: found(prefs, K_DOWNLOAD) ?: return null
+         _pending.value = release
+         // A version the user said "not now" to isn't offered again until the next one.
+         if (prefs.getString("skipped", null) == release.version) return null
+@@ -210,35 +209,50 @@ object UpdateCheck {
+ 
+     private const val TAG = "UpdateCheck"
+     private const val K_FOUND = "found"
++    private const val K_DOWNLOAD = "requested-download"
++
++    /** Opening Settings still works offline or when GitHub's manifest briefly returns 404. */
++    internal fun rememberDownload(context: Context, release: Release) {
++        val prefs = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
++        prefs.edit { putString(K_DOWNLOAD, encode(release)) }
++        if (_pending.value == null) _pending.value = release
++    }
++
++    private fun encode(r: Release) =
++        listOf(r.version, r.page, r.notes.replace(SEP, " "), r.apk?.name, r.apk?.url, r.apk?.bytes, r.sums?.url, r.versionCode, r.sha256)
++            .joinToString(SEP) { it?.toString().orEmpty() }
+ 
+     private fun remember(prefs: android.content.SharedPreferences, r: Release) {
+         // Never step back: a slower path (the releases page) can lag behind the API.
+         val known = found(prefs)
+         if (known != null && isNewer(known.version, r.version)) return
+         prefs.edit {
+-            putString(K_FOUND, listOf(r.version, r.page, r.notes.replace(SEP, " "), r.apk?.name, r.apk?.url, r.apk?.bytes, r.sums?.url, r.versionCode, r.sha256).joinToString(SEP) { it?.toString().orEmpty() })
++            putString(K_FOUND, encode(r))
+         }
+         _pending.value = r
+     }
+ 
+     private fun forget(prefs: android.content.SharedPreferences) {
+         prefs.edit { remove(K_FOUND) }
+-        _pending.value = null
++        _pending.value = found(prefs, K_DOWNLOAD)
+     }
+ 
+-    private fun found(prefs: android.content.SharedPreferences): Release? {
+-        val f = prefs.getString(K_FOUND, null)?.split(SEP) ?: return null
++    private fun found(prefs: android.content.SharedPreferences, key: String = K_FOUND): Release? {
++        val f = prefs.getString(key, null)?.split(SEP) ?: return null
+         if (f.size != 9) return null
+         val code = f[7].toIntOrNull()?.takeIf { it > BuildConfig.VERSION_CODE } ?: return null
+         val hash = f[8].takeIf { it.matches(Regex("[a-fA-F0-9]{64}")) } ?: return null
+-        if (!f[0].matches(Regex("""[0-9]+\.[0-9]+\.[0-9]+"""))) return null
++        if (f[0].length > 24 || !f[0].matches(Regex("""[0-9]+\.[0-9]+\.[0-9]+""")) ||
++            !isNewer(f[0], BuildConfig.VERSION_NAME)
++        ) return null
+         val name = "Melune-v${f[0]}-universal.apk"
+-        if (f[3] != name || f[4] != "$MELUNE_BASE/download/v${f[0]}/$name") return null
++        if (f[3] != name || f[4] != apkUrl(f[0])) return null
++        val bytes = f[5].toLongOrNull()?.takeIf { it in 1..500_000_000L } ?: return null
+         return Release(
+             version = f[0],
+-            page = f[1],
++            page = "$MELUNE_BASE/tag/v${f[0]}",
+             notes = f[2],
+-            apk = if (f[3].isNotEmpty() && f[4].isNotEmpty()) Asset(f[3], f[4], f[5].toLongOrNull() ?: 0) else null,
++            apk = Asset(name, apkUrl(f[0]), bytes),
+             sums = null,
+             versionCode = code,
+             sha256 = hash,
+diff --git a/core/src/main/java/com/opentune/data/UpdateDownload.kt b/core/src/main/java/com/opentune/data/UpdateDownload.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..918ef07431d228eb59df553821691f3e9ea156b7
+--- /dev/null
++++ b/core/src/main/java/com/opentune/data/UpdateDownload.kt
+@@ -0,0 +1,191 @@
++package com.opentune.data
++
++import android.app.NotificationChannel
++import android.app.NotificationManager
++import android.app.PendingIntent
++import android.content.Context
++import android.content.pm.ServiceInfo
++import android.os.Build
++import android.os.SystemClock
++import androidx.core.app.NotificationCompat
++import androidx.work.BackoffPolicy
++import androidx.work.Constraints
++import androidx.work.CoroutineWorker
++import androidx.work.ExistingWorkPolicy
++import androidx.work.ForegroundInfo
++import androidx.work.NetworkType
++import androidx.work.OneTimeWorkRequestBuilder
++import androidx.work.OutOfQuotaPolicy
++import androidx.work.WorkInfo
++import androidx.work.WorkManager
++import androidx.work.WorkerParameters
++import androidx.work.await
++import androidx.work.workDataOf
++import com.opentune.core.R
++import com.opentune.i18n.Tr
++import java.io.IOException
++import java.util.concurrent.TimeUnit
++import javax.net.ssl.SSLException
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.flow.Flow
++import kotlinx.coroutines.flow.catch
++import kotlinx.coroutines.flow.flow
++import kotlinx.coroutines.flow.flowOn
++import kotlinx.coroutines.flow.emitAll
++import kotlinx.coroutines.flow.map
++import kotlinx.coroutines.guava.await as awaitFuture
++
++/** Durable scheduling and presentation state; never owned by an Activity or dialog. */
++object UpdateDownload {
++    private const val TAG = "melune-update-download"
++    private const val ERROR = "error"
++    private const val VERSION = "version"
++    private const val CODE = "code"
++    private const val HASH = "hash"
++    private const val SIZE = "total"
++    private const val CHANNEL = "update-download"
++
++    data class Status(
++        val saved: Updater.Saved = Updater.Saved(),
++        val active: Boolean = false,
++        val running: Boolean = false,
++        val error: String? = null,
++    )
++
++    fun observe(context: Context, release: UpdateCheck.Release): Flow<Status> = flow {
++        val spec = Updater.spec(release)
++        if (spec == null) {
++            emit(Status())
++            return@flow
++        }
++        emitAll(WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(spec.workName).map { work ->
++            val running = work.any { it.state == WorkInfo.State.RUNNING }
++            val active = work.any { !it.state.isFinished }
++            val saved = Updater.saved(context, spec)
++            val reason = work.firstOrNull { it.state == WorkInfo.State.FAILED }?.outputData?.getString(ERROR)
++            Status(saved, active, running, reason.takeUnless { active || saved.ready })
++        })
++    }.catch { e ->
++        DebugLog.w(TAG, "Cannot observe update work", e)
++        val saved = Updater.spec(release)?.let { Updater.saved(context, it) } ?: Updater.Saved()
++        emit(Status(saved, error = "Android could not read the download status. Reopen Melune or use the release page."))
++    }.flowOn(Dispatchers.IO)
++
++    suspend fun start(context: Context, release: UpdateCheck.Release) {
++        val spec = Updater.spec(release) ?: throw UpdateDownloadIssue("Invalid update details. Check for updates again.")
++        val data = workDataOf(VERSION to spec.version, CODE to spec.code, HASH to spec.hash, SIZE to spec.bytes)
++        val request = OneTimeWorkRequestBuilder<Worker>()
++            .setInputData(data)
++            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
++            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
++            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
++            .addTag(TAG)
++            .build()
++        UpdateCheck.rememberDownload(context, release)
++        WorkManager.getInstance(context).enqueueUniqueWork(spec.workName, ExistingWorkPolicy.KEEP, request).await()
++    }
++
++    suspend fun pause(context: Context, release: UpdateCheck.Release) {
++        val spec = Updater.spec(release) ?: return
++        WorkManager.getInstance(context).cancelUniqueWork(spec.workName).await()
++    }
++
++    suspend fun remove(context: Context): Boolean {
++        val work = WorkManager.getInstance(context).getWorkInfosByTag(TAG).awaitFuture()
++        if (work.any { !it.state.isFinished }) return false
++        return Updater.deleteCached(context)
++    }
++
++    class Worker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
++        private val context = context.applicationContext
++        private val spec
++            get() = Updater.Spec.validated(
++                inputData.getString(VERSION), inputData.getInt(CODE, -1),
++                inputData.getLong(SIZE, -1), inputData.getString(HASH),
++            )
++
++        override suspend fun getForegroundInfo(): ForegroundInfo {
++            val spec = spec
++            return foreground(spec?.version.orEmpty(), spec?.let { Updater.saved(context, it) } ?: Updater.Saved())
++        }
++
++        override suspend fun doWork(): Result {
++            val spec = spec ?: return Result.failure(workDataOf(ERROR to "Invalid update details. Check for updates again."))
++            // A background-start restriction need not discard the already enqueued job.
++            var last = -1_000L
++            return try {
++                var visible = preferForeground { getForegroundInfo() }
++                Updater.download(context, spec) { saved ->
++                    val now = SystemClock.elapsedRealtime()
++                    if (saved.ready || now - last >= 500L) {
++                        last = now
++                        setProgress(workDataOf("bytes" to saved.bytes))
++                        if (visible) visible = preferForeground { foreground(spec.version, saved) }
++                    }
++                }
++                // Useful after leaving the app: tapping opens Melune, not the installer.
++                runCatching { notifyReady(spec.version) }
++                Result.success()
++            } catch (e: CancellationException) {
++                throw e
++            } catch (e: UpdateDownloadIssue) {
++                problem(e, e.message.orEmpty(), e.retryable)
++            } catch (e: SSLException) {
++                problem(e, "A secure connection to the update server failed. Check your network or try the release page.", false)
++            } catch (e: IOException) {
++                problem(e, "The connection dropped while downloading. Try again to resume the saved update.", true)
++            } catch (e: Exception) {
++                problem(e, "Android could not complete the download. Retry or use the release page.", false)
++            }
++        }
++
++        private suspend fun preferForeground(info: suspend () -> ForegroundInfo): Boolean = try {
++            setForeground(info())
++            true
++        } catch (e: CancellationException) {
++            throw e
++        } catch (e: Exception) {
++            DebugLog.w(TAG, "Running update without foreground service", e)
++            false
++        }
++
++        private fun problem(e: Exception, reason: String, retryable: Boolean): Result {
++            DebugLog.w(TAG, "Update download failed", e)
++            return if (retryable && runAttemptCount < 4) Result.retry()
++            else Result.failure(workDataOf(ERROR to reason))
++        }
++
++        private fun manager(): NotificationManager = context.getSystemService(NotificationManager::class.java).apply {
++            createNotificationChannel(NotificationChannel(CHANNEL, Tr.t("Update downloads"), NotificationManager.IMPORTANCE_LOW))
++        }
++
++        private fun notification() = NotificationCompat.Builder(context, CHANNEL)
++            .setSmallIcon(R.drawable.ic_stat_opentune)
++            .setOnlyAlertOnce(true)
++            .setContentIntent(PendingIntent.getActivity(
++                context, CHANNEL.hashCode(), AppHooks.openApp(context),
++                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
++            ))
++
++        private fun foreground(version: String, saved: Updater.Saved): ForegroundInfo {
++            manager()
++            val notification = notification()
++                .setContentTitle(Tr.f("Downloading Melune {0}", version))
++                .setProgress(100, (saved.progress * 100).toInt(), saved.bytes == 0L)
++                .setOngoing(true)
++                .build()
++            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
++                ForegroundInfo(id.hashCode(), notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
++            } else ForegroundInfo(id.hashCode(), notification)
++        }
++
++        private fun notifyReady(version: String) {
++            manager().notify((CHANNEL + "-ready").hashCode(), notification()
++                .setContentTitle(Tr.f("Melune {0} is ready to install", version))
++                .setContentText(Tr.t("Tap to return to Melune"))
++                .setAutoCancel(true)
++                .build())
++        }
++    }
++}
+diff --git a/core/src/main/java/com/opentune/data/Updater.kt b/core/src/main/java/com/opentune/data/Updater.kt
+index 5bc0bfe96b4edbbd32aba91ce45b889bb5874c37..6b89b795418cbd796805481178f6ed148c276666 100644
+--- a/core/src/main/java/com/opentune/data/Updater.kt
++++ b/core/src/main/java/com/opentune/data/Updater.kt
+@@ -6,23 +6,26 @@ import android.content.Context
+ import android.content.Intent
+ import android.content.pm.PackageInstaller
+ import android.os.Build
++import android.os.StatFs
+ import android.provider.Settings
+ import androidx.core.content.IntentCompat
+ import androidx.core.net.toUri
+ import com.opentune.core.BuildConfig
+ import com.opentune.data.DebugLog as Log
+ import java.io.File
+-import java.io.IOException
+ import java.security.MessageDigest
+ import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.currentCoroutineContext
+ import kotlinx.coroutines.ensureActive
++import kotlinx.coroutines.sync.Mutex
++import kotlinx.coroutines.sync.withLock
+ import kotlinx.coroutines.withContext
+ import okhttp3.Request
+ 
+ /**
+  * Downloads a release's APK and hands it to Android's package installer,
+  * which shows its own confirmation. The file is checked against the
+- * release's SHA256SUMS first. Android itself refuses an APK signed with a
++ * release manifest's exact size and hash first. Android itself refuses an APK signed with a
+  * different key than the installed app.
+  */
+ object Updater {
+@@ -34,112 +37,201 @@ object Updater {
+     fun allowInstallsIntent(context: Context) =
+         Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${context.packageName}".toUri())
+ 
+-    private fun dir(context: Context) = File(context.cacheDir, "updates")
++    private fun dir(context: Context) = File(context.noBackupFilesDir, "updates")
++    private fun oldDir(context: Context) = File(context.cacheDir, "updates")
++    private val io = Mutex()
+     private val VERSION_IN_NAME = Regex("""^(?:Melune|NepTune|OpenTune)-v([0-9][0-9.]*)-[A-Za-z0-9_\-]+\.apk$""")
+ 
+-    /** The version an update APK's file name carries, like 1.2.0 in NepTune-v1.2.0-arm64-v8a.apk
+-     * (releases before 1.2.0 were named OpenTune-v…). */
+     internal fun versionOf(fileName: String): String? = VERSION_IN_NAME.find(fileName)?.groupValues?.get(1)
+ 
+-    /** Update APKs kept from earlier downloads, in bytes. */
+-    fun cachedBytes(context: Context): Long =
+-        dir(context).listFiles().orEmpty().sumOf { it.length() }
++    internal data class Spec(val version: String, val code: Int, val bytes: Long, val hash: String) {
++        val filename = "Melune-v$version-universal.apk"
++        val url = UpdateCheck.apkUrl(version)
++        val workName = "melune-ota:$code:$hash"
++        val diskName = "Melune-v$version-$hash.apk"
++        val stagingName = "Melune-v$version-$hash-checking.apk"
+ 
+-    /** Deletes every downloaded update APK. */
+-    fun deleteCached(context: Context): Boolean = dir(context).deleteRecursively()
++        companion object {
++            fun validated(version: String?, code: Int, bytes: Long, hash: String?): Spec? {
++                if (version == null || version.length > 24 || !version.matches(Regex("""[0-9]+\.[0-9]+\.[0-9]+""")) ||
++                    code <= BuildConfig.VERSION_CODE || !UpdateCheck.isNewer(version, BuildConfig.VERSION_NAME) ||
++                    bytes !in 1..500_000_000L || hash == null || !hash.matches(Regex("[a-fA-F0-9]{64}"))
++                ) return null
++                return Spec(version, code, bytes, hash.lowercase())
++            }
++        }
++    }
++
++    internal fun spec(release: UpdateCheck.Release): Spec? {
++        val apk = release.apk ?: return null
++        val spec = Spec.validated(release.version, release.versionCode, apk.bytes, release.sha256) ?: return null
++        return spec.takeIf { apk.name == it.filename && apk.url == it.url }
++    }
++
++    fun cachedBytes(context: Context): Long = listOf(dir(context), oldDir(context)).sumOf { folder ->
++        folder.listFiles().orEmpty().sumOf { it.length() }
++    }
++
++    suspend fun deleteCached(context: Context): Boolean = withContext(Dispatchers.IO) {
++        if (!io.tryLock()) return@withContext false
++        try {
++            val current = dir(context).deleteRecursively()
++            oldDir(context).deleteRecursively() && current
++        } finally {
++            io.unlock()
++        }
++    }
+ 
+-    /**
+-     * Deletes downloads this version no longer needs: the APK of the
+-     * version now installed (or an older one), and unfinished downloads.
+-     */
++    /** Do not touch a newer APK or partial, including work restored after process death. */
+     fun clearInstalled(context: Context) {
+-        dir(context).listFiles().orEmpty().forEach { f ->
+-            val version = versionOf(f.name.removeSuffix(".part"))
+-            if (version == null || !UpdateCheck.isNewer(version, BuildConfig.VERSION_NAME)) f.delete()
++        listOf(dir(context), oldDir(context)).forEach { folder ->
++            folder.listFiles().orEmpty().forEach { f ->
++                val version = versionOf(f.name.removeSuffix(".part"))
++                if (version == null || !UpdateCheck.isNewer(version, BuildConfig.VERSION_NAME)) f.delete()
++            }
+         }
+     }
+ 
+-    /**
+-     * Downloads [release]'s APK into the cache, reporting 0..1 to
+-     * [onProgress]; checks it and returns the file. An APK already
+-     * downloaded for this release is used again without fetching it.
+-     */
+-    suspend fun download(context: Context, release: UpdateCheck.Release, onProgress: (Float) -> Unit): File = withContext(Dispatchers.IO) {
+-        val apk = release.apk ?: throw IOException("No update APK")
+-        val hash = release.sha256?.takeIf { it.matches(Regex("[a-fA-F0-9]{64}")) } ?: throw IOException("Missing update checksum")
+-        if (!release.version.matches(Regex("""[0-9]+\.[0-9]+\.[0-9]+""")) || release.versionCode <= BuildConfig.VERSION_CODE || apk.name != "Melune-v${release.version}-universal.apk" || apk.bytes !in 1..500_000_000L) throw IOException("Invalid update metadata")
+-        val dir = dir(context).apply { mkdirs() }
+-        val target = File(dir, apk.name)
+-        val part = File(dir, apk.name + ".part")
+-        dir.listFiles().orEmpty().filter { it != target && it != part }.forEach { it.delete() }
+-        if (target.isFile && target.length() == apk.bytes && hash.equals(sha256(target), true)) {
+-            verifyPackage(context, target, release.versionCode)
+-            onProgress(1f)
+-            return@withContext target
++    data class Saved(val bytes: Long = 0, val total: Long = 1, val ready: Boolean = false) {
++        val progress: Float get() = (bytes.toFloat() / total).coerceIn(0f, 1f)
++    }
++
++    internal fun saved(context: Context, spec: Spec): Saved {
++        val target = File(dir(context), spec.diskName)
++        val part = File(dir(context), spec.diskName + ".part")
++        // Only files promoted after verification are ready. Legacy files are reverified.
++        val ready = target.isFile && target.length() == spec.bytes
++        val bytes = if (ready) spec.bytes else listOf(
++            part.length(), File(dir(context), spec.stagingName).length(),
++            File(oldDir(context), spec.filename + ".part").length(), File(oldDir(context), spec.filename).length(),
++        ).filter { it <= spec.bytes }.maxOrNull() ?: 0L
++        return Saved(bytes, spec.bytes, ready)
++    }
++
++    internal suspend fun download(context: Context, spec: Spec, onProgress: suspend (Saved) -> Unit): Unit =
++        withContext(Dispatchers.IO) {
++            io.withLock {
++                val folder = dir(context)
++                if (!folder.isDirectory && !folder.mkdirs()) throw UpdateDownloadIssue("Could not open storage for the update.")
++                val target = File(folder, spec.diskName)
++                val part = File(folder, spec.diskName + ".part")
++                val staging = File(folder, spec.stagingName)
++                if (target.exists()) {
++                    try {
++                        verifyFile(context, target, spec)
++                        onProgress(Saved(spec.bytes, spec.bytes, ready = true))
++                        return@withLock
++                    } catch (e: UpdateDownloadIssue) {
++                        if (!target.delete()) throw e
++                    }
++                }
++                if (staging.exists()) {
++                    // Recover an interrupted verification. The Android archive parser
++                    // expects an .apk suffix; only the final filename is reported ready.
++                    finish(context, staging, target, spec)
++                    onProgress(Saved(spec.bytes, spec.bytes, ready = true))
++                    return@withLock
++                }
++                if (part.length() > spec.bytes && !part.delete()) throw UpdateDownloadIssue("Could not reset the saved update.")
++                if (!part.exists()) {
++                    // A legacy APK is still a partial until it passes this release's checks.
++                    val legacy = listOf(spec.filename, spec.filename + ".part").map { File(oldDir(context), it) }
++                        .maxByOrNull { it.length() }
++                    if (legacy != null && legacy.isFile && legacy.length() in 1..spec.bytes && !legacy.renameTo(part)) {
++                        Log.w(TAG, "Could not migrate previous update download")
++                    }
++                }
++                onProgress(Saved(part.length(), spec.bytes))
++                val remaining = spec.bytes - part.length()
++                if (remaining > 0) {
++                    if (StatFs(folder.absolutePath).availableBytes < remaining) {
++                        throw UpdateDownloadIssue("Not enough storage to download the update.")
++                    }
++                    transfer(spec, part, onProgress)
++                }
++                currentCoroutineContext().ensureActive()
++                if (!part.renameTo(staging)) throw UpdateDownloadIssue("Could not prepare the update for verification.")
++                finish(context, staging, target, spec)
++                onProgress(Saved(spec.bytes, spec.bytes, ready = true))
++            }
++        }
++
++    private suspend fun finish(context: Context, staging: File, target: File, spec: Spec) {
++        try {
++            verifyFile(context, staging, spec)
++        } catch (e: UpdateDownloadIssue) {
++            if (!e.retryable) staging.delete()
++            throw e
+         }
+-        target.delete()
+-        if (part.length() > apk.bytes) part.delete()
+-        val offset = part.length()
+-        if (offset < apk.bytes) {
+-            val request = Request.Builder().url(apk.url).header("Accept-Encoding", "identity").apply {
++        if (!staging.renameTo(target)) throw UpdateDownloadIssue("Could not save the verified update.")
++    }
++
++    private val updateClient by lazy { Http.client.newBuilder().followSslRedirects(false).build() }
++
++    private suspend fun transfer(spec: Spec, part: File, onProgress: suspend (Saved) -> Unit) {
++        suspend fun attempt(offset: Long): Boolean {
++            val request = Request.Builder().url(spec.url).header("Accept-Encoding", "identity").apply {
+                 if (offset > 0) header("Range", "bytes=$offset-")
+             }.build()
+-            Http.client.newCall(request).execute().use { r ->
+-                if (!r.isSuccessful) throw IOException("Update server answered ${r.code}")
+-                val append = offset > 0 && r.code == 206
+-                if (r.code == 206 && (!append || r.header("Content-Range") != "bytes $offset-${apk.bytes - 1}/${apk.bytes}")) throw IOException("Invalid resume response")
+-                var done = if (append) offset else 0L
+-                val body = r.body ?: throw IOException("Empty update")
+-                body.byteStream().use { input ->
+-                    java.io.FileOutputStream(part, append).use { out ->
+-                        val buffer = ByteArray(64 * 1024)
+-                        var last = 0L
+-                        while (true) {
+-                            ensureActive()
+-                            val n = input.read(buffer)
+-                            if (n < 0) break
+-                            done += n
+-                            if (done > apk.bytes) throw IOException("Update exceeds expected size")
+-                            out.write(buffer, 0, n)
+-                            val now = android.os.SystemClock.elapsedRealtime()
+-                            if (now - last >= 200) { onProgress(done.toFloat() / apk.bytes); last = now }
+-                        }
++            return updateClient.newCall(request).execute().use { response ->
++                val body = response.body
++                val range = OtaResponse.plan(
++                    response.code, response.header("Content-Range"), body?.contentLength() ?: -1L,
++                    response.header("Content-Encoding"), offset, spec.bytes,
++                ) ?: return@use false
++                val payload = body ?: throw UpdateDownloadIssue("The update server returned an empty file.", retryable = true)
++                payload.byteStream().use { input ->
++                    OtaResponse.receive(input, part, range, spec.bytes) { done ->
++                        currentCoroutineContext().ensureActive()
++                        onProgress(Saved(done, spec.bytes))
+                     }
+                 }
++                true
+             }
+         }
+-        if (part.length() != apk.bytes) throw IOException("Incomplete download; retry to resume")
+-        if (!hash.equals(sha256(part), true)) { part.delete(); throw IOException("Update checksum mismatch") }
+-        if (!part.renameTo(target)) throw IOException("Couldn't save update")
+-        try { verifyPackage(context, target, release.versionCode) } catch (e: Exception) { target.delete(); throw e }
+-        onProgress(1f)
+-        target
++        if (!attempt(part.length()) && !attempt(0)) throw UpdateDownloadIssue("The update server sent an invalid response.")
++    }
++
++    private suspend fun verifyFile(context: Context, file: File, spec: Spec) {
++        if (!file.isFile || file.length() != spec.bytes) throw UpdateDownloadIssue("The update has not finished downloading.", retryable = true)
++        if (!spec.hash.equals(sha256(file), true)) throw UpdateDownloadIssue("The saved update did not pass verification. Download it again.")
++        verifyPackage(context, file, spec.code)
++    }
++
++    /** Reverify the exact private APK immediately before handing it to Android. */
++    suspend fun installReady(context: Context, release: UpdateCheck.Release) = withContext(Dispatchers.IO) {
++        val spec = spec(release) ?: throw UpdateDownloadIssue("Invalid update details. Check for updates again.")
++        io.withLock {
++            val target = File(dir(context), spec.diskName)
++            try {
++                verifyFile(context, target, spec)
++            } catch (e: UpdateDownloadIssue) {
++                if (!e.retryable) target.delete()
++                throw e
++            }
++            install(context, target)
++        }
+     }
+ 
+     @Suppress("DEPRECATION")
+     private fun verifyPackage(context: Context, file: File, expectedCode: Int) {
+         val pm = context.packageManager
+         val flags = android.content.pm.PackageManager.GET_SIGNATURES
+-        val candidate = pm.getPackageArchiveInfo(file.absolutePath, flags) ?: throw IOException("Invalid APK")
++        val candidate = pm.getPackageArchiveInfo(file.absolutePath, flags) ?: throw UpdateDownloadIssue("Android could not read this update. Download it again.")
+         val installed = pm.getPackageInfo(context.packageName, flags)
+         val code = if (Build.VERSION.SDK_INT >= 28) candidate.longVersionCode else candidate.versionCode.toLong()
+         val current = if (Build.VERSION.SDK_INT >= 28) installed.longVersionCode else installed.versionCode.toLong()
+-        if (candidate.packageName != context.packageName || code != expectedCode.toLong() || code <= current) throw IOException("Wrong app or update version")
++        if (candidate.packageName != context.packageName || code != expectedCode.toLong() || code <= current) throw UpdateDownloadIssue("This file is not a newer Melune update.")
+         val expected = installed.signatures?.toSet().orEmpty()
+-        if (expected.isEmpty() || candidate.signatures?.toSet() != expected) throw IOException("Update signing key differs. Back up your data before changing builds.")
++        if (expected.isEmpty() || candidate.signatures?.toSet() != expected) throw UpdateDownloadIssue("This copy of Melune uses a different signing key. Back up your data before changing builds.")
+     }
+ 
+-    private fun listedSum(sums: UpdateCheck.Asset, fileName: String): String? =
+-        Http.client.newCall(Request.Builder().url(sums.url).build()).execute().use { r ->
+-            if (!r.isSuccessful) throw IOException("Couldn't fetch the checksums (${r.code})")
+-            expectedSum(r.body?.string().orEmpty(), fileName)
+-        }
+-
+-    private fun sha256(file: File): String {
++    private suspend fun sha256(file: File): String {
+         val digest = MessageDigest.getInstance("SHA-256")
+         file.inputStream().use { input ->
+             val buffer = ByteArray(64 * 1024)
+             while (true) {
++                currentCoroutineContext().ensureActive()
+                 val n = input.read(buffer)
+                 if (n < 0) break
+                 digest.update(buffer, 0, n)
+@@ -157,7 +249,7 @@ object Updater {
+             ?.get(0)
+ 
+     /** Starts installing [apk]; Android asks the user to confirm. */
+-    fun install(context: Context, apk: File) {
++    private fun install(context: Context, apk: File) {
+         val installer = context.packageManager.packageInstaller
+         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+             setAppPackageName(context.packageName)
+@@ -199,8 +291,10 @@ object Updater {
+                     val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
+                     Log.w(TAG, "Install failed: $status $message")
+                     val text = when (status) {
+-                        PackageInstaller.STATUS_FAILURE_CONFLICT, PackageInstaller.STATUS_FAILURE_INCOMPATIBLE ->
+-                            "This update is signed differently from the installed app. Back up your Melune data before changing builds."
++                        PackageInstaller.STATUS_FAILURE_CONFLICT -> "The update conflicts with an installed app. Back up your Melune data before changing builds."
++                        PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> "This update is not compatible with your phone."
++                        PackageInstaller.STATUS_FAILURE_BLOCKED -> "Android blocked this installation. Check your installation settings."
++                        PackageInstaller.STATUS_FAILURE_INVALID -> "Android could not read this update. Download it again."
+                         PackageInstaller.STATUS_FAILURE_ABORTED -> "Update cancelled"
+                         PackageInstaller.STATUS_FAILURE_STORAGE -> "Not enough space for the update"
+                         else -> "Update failed${message?.let { ": $it" } ?: ""}"
+diff --git a/core/src/test/java/com/opentune/data/OtaResponseTest.kt b/core/src/test/java/com/opentune/data/OtaResponseTest.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..7985969ae4a3679a767843d20456b32447fded6b
+--- /dev/null
++++ b/core/src/test/java/com/opentune/data/OtaResponseTest.kt
+@@ -0,0 +1,78 @@
++package com.opentune.data
++
++import java.io.ByteArrayInputStream
++import java.io.File
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.runBlocking
++import org.junit.Assert.assertArrayEquals
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Assert.fail
++import org.junit.Rule
++import org.junit.Test
++import org.junit.rules.TemporaryFolder
++
++class OtaResponseTest {
++    @get:Rule val folder = TemporaryFolder()
++
++    @Test fun acceptsOnlyTheExactRemainderForResume() {
++        assertEquals(OtaResponse.Plan(4, true), OtaResponse.plan(206, "bytes 4-9/10", 6, null, 4, 10))
++        assertNull(OtaResponse.plan(206, "bytes 3-9/10", 7, null, 4, 10))
++        assertNull(OtaResponse.plan(206, "bytes 4-9/11", 6, null, 4, 10))
++        assertNull(OtaResponse.plan(206, "bytes 4-9/10", 10, null, 4, 10))
++        assertNull(OtaResponse.plan(416, null, 0, null, 4, 10))
++    }
++
++    @Test fun keepsPartialOnDisconnectAndAppendsOnNextAttempt() = runBlocking {
++        val f = folder.newFile()
++        val full = byteArrayOf(0, 1, 2, 3, 4, 5)
++        var received = 0L
++        try {
++            OtaResponse.receive(ByteArrayInputStream(full.copyOfRange(0, 3)), f, OtaResponse.Plan(0, false), 6) { received = it }
++            fail("A truncated response must not be promoted")
++        } catch (e: UpdateDownloadIssue) {
++            assertTrue(e.retryable)
++        }
++        assertEquals(3L, received)
++        assertEquals(3L, f.length())
++        val reopened = File(f.absolutePath)
++        val p = OtaResponse.plan(206, "bytes 3-5/6", 3, null, reopened.length(), 6)!!
++        OtaResponse.receive(ByteArrayInputStream(full.copyOfRange(3, 6)), reopened, p, 6) { received = it }
++        assertArrayEquals(full, reopened.readBytes())
++        assertEquals(6L, received)
++    }
++
++    @Test fun ignoredRangeOverwritesInsteadOfAppending() = runBlocking {
++        val f = folder.newFile().apply { writeBytes(byteArrayOf(9, 9, 9)) }
++        val full = byteArrayOf(0, 1, 2, 3, 4, 5)
++        val p = OtaResponse.plan(200, null, 6, "identity", f.length(), 6)!!
++        assertEquals(OtaResponse.Plan(0, false), p)
++        OtaResponse.receive(ByteArrayInputStream(full), f, p, 6) {}
++        assertArrayEquals(full, f.readBytes())
++    }
++
++    @Test fun cancellationLeavesWrittenBytesIntact() = runBlocking {
++        val f = folder.newFile()
++        val full = ByteArray(70_000) { 1 }
++        try {
++            OtaResponse.receive(ByteArrayInputStream(full), f, OtaResponse.Plan(0, false), full.size.toLong()) {
++                if (it > 0) throw CancellationException("Screen/process work stopped")
++            }
++            fail("Cancellation must propagate")
++        } catch (_: CancellationException) {
++            assertEquals(65_536L, f.length())
++        }
++    }
++
++    @Test fun rejectsUnexpectedOrOversizedFiles() = runBlocking {
++        val f = folder.newFile().apply { writeBytes(byteArrayOf(0, 1, 2)) }
++        val p = OtaResponse.plan(206, "bytes 3-5/6", -1, null, 3, 6)!!
++        try {
++            OtaResponse.receive(ByteArrayInputStream(byteArrayOf(3, 4, 5, 6)), f, p, 6) {}
++            fail("Oversized bodies must never be saved as updates")
++        } catch (e: UpdateDownloadIssue) {
++            assertArrayEquals(byteArrayOf(0, 1, 2), f.readBytes())
++        }
++    }
++}
+diff --git a/fastlane/metadata/android/en-US/changelogs/71.txt b/fastlane/metadata/android/en-US/changelogs/71.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..0e0b0eff60ec45f4767848e866a0356b8665f97c
+--- /dev/null
++++ b/fastlane/metadata/android/en-US/changelogs/71.txt
+@@ -0,0 +1 @@
++The updater keeps downloading when you leave Melune, saves progress during connection drops, and lets you retry or install a verified update from Settings.
