@@ -34,7 +34,9 @@ jobs:
           CI: 'false'
         run: |
           cd "$RUNNER_TEMP/preview/Melune-main"
-          bash gradlew :core:testReleaseUnitTest --tests 'com.opentune.data.together.RoomSessionTest' --tests 'com.opentune.data.history.HomePicksTest' --tests 'com.opentune.playback.PlaybackNetworkBackoffTest' --tests 'com.opentune.data.reco.HomeTastePicksTest' --tests 'com.opentune.data.reco.HomeTasteStoreTest' --tests 'com.opentune.playback.StreamRecoveryTest' --tests 'com.opentune.playback.StartupSelectionTest' :app:testReleaseUnitTest --tests 'com.opentune.ui.home.HomePicksTest' -PuniversalOnly=true -PrequireTdlib=false --no-daemon
+          bash gradlew :core:testReleaseUnitTest --tests 'com.opentune.data.together.RoomSessionTest' --tests 'com.opentune.data.history.HomePicksTest' --tests 'com.opentune.playback.PlaybackNetworkBackoffTest' --tests 'com.opentune.data.reco.HomeTastePicksTest' --tests 'com.opentune.data.reco.HomeTasteStoreTest' --tests 'com.opentune.playback.StreamRecoveryTest' --tests 'com.opentune.playback.StartupSelectionTest' -PuniversalOnly=true -PrequireTdlib=false --no-daemon
+          # The empty ComponentActivity test host is provided by debugImplementation(ui-test-manifest).
+          bash gradlew :app:testDebugUnitTest --tests 'com.opentune.ui.home.HomePicksTest' -PuniversalOnly=true -PrequireTdlib=false --no-daemon --info
       - uses: actions/upload-artifact@v4
         with:
           name: Melune-4.1.2-preview-test-only
