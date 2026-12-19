@@ -48,7 +48,8 @@ jobs:
           grep 'BUILD SUCCEEDED' build.log
           app=build/Build/Products/Release-iphoneos/OpenTune.app
           test -x "$app/OpenTune"
-          xcrun lipo -verify_arch arm64 "$app/OpenTune"
+          architectures="$(xcrun lipo -archs "$app/OpenTune")"
+          [[ " $architectures " == *" arm64 "* ]]
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$app/Info.plist")" = Melune
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")" = 4.1.2
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 70
