@@ -1,0 +1,814 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 3f884a1..32a191b 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -20,8 +20,8 @@ android {
+         applicationId = "com.opentune"
+         minSdk = 26
+         targetSdk = 36
+-        versionCode = 71
+-        versionName = "4.1.3"
++        versionCode = 72
++        versionName = "4.1.4"
+         // This version's store changelog, shown as What's new when a release
+         // goes out before the app's own notes for it are written.
+         val changelog = rootProject.file("fastlane/metadata/android/en-US/changelogs/$versionCode.txt")
+diff --git a/desktop/build.gradle.kts b/desktop/build.gradle.kts
+index b0f21e0..df1a228 100644
+--- a/desktop/build.gradle.kts
++++ b/desktop/build.gradle.kts
+@@ -37,6 +37,7 @@ val sharedFromCore = listOf(
+     "com/opentune/data/TrackIds.kt",
+     "com/opentune/data/UnmeteredNetwork.kt",
+     "com/opentune/data/settings/AppSettings.kt",
++    "com/opentune/data/settings/StreamRecovery.kt",
+     // Output kinds, for the setting that keeps FLAC off a phone's speaker (never true on a desktop).
+     "com/opentune/playback/AudioOutputs.kt",
+     "com/opentune/data/history/ListeningHistoryTarget.kt",
+@@ -385,11 +386,11 @@ compose.desktop {
+             // The name people see: Start menu, Applications, the Linux menu. Called NepTune Classic so it
+             // doesn't clash with the Electron app (web/desktop), which is plain NepTune. The ids below stay
+             // OpenTune's, so installs over an OpenTune one upgrade it and keep its settings.
+-            packageName = "NepTune Classic"
++            packageName = "Melune"
+             // Installers need MAJOR.MINOR.BUILD with MAJOR above 0; the app's own version shows inside.
+-            packageVersion = "1.0.$appVersionCode"
+-            description = "A music player for YouTube Music"
+-            vendor = "NepTune"
++            packageVersion = appVersionName
++            description = "Melune music player"
++            vendor = "Melune"
+             // What jlink's scan suggests, plus scripting for Rhino, java.sql for the library, EC ciphers for HTTPS,
+             // and jdk.security.auth, which D-Bus's sign-in (MPRIS on Linux) reads the user's id with.
+             modules("java.instrument", "java.management", "java.net.http", "java.scripting", "java.sql", "jdk.crypto.ec", "jdk.dynalink", "jdk.httpserver", "jdk.jfr", "jdk.security.auth", "jdk.unsupported")
+@@ -413,7 +414,7 @@ compose.desktop {
+             }
+             windows {
+                 iconFile.set(project.file("packaging/icons/AppIcon.ico"))
+-                menuGroup = "NepTune"
++                menuGroup = "Melune"
+                 upgradeUuid = "6c1f6c2e-5a3b-4d34-9a51-0e9c1d8f2a71"
+             }
+             linux {
+diff --git a/desktop/src/main/kotlin/com/opentune/desktop/Addons.kt b/desktop/src/main/kotlin/com/opentune/desktop/Addons.kt
+index 9e4b4ed..5507195 100644
+--- a/desktop/src/main/kotlin/com/opentune/desktop/Addons.kt
++++ b/desktop/src/main/kotlin/com/opentune/desktop/Addons.kt
+@@ -60,7 +60,7 @@ internal object Addons {
+     )
+ 
+     @Serializable
+-    private data class Saved(val sources: List<Source> = emptyList(), val jioSaavn: Boolean = true, val lossless: Boolean = true)
++    private data class Saved(val sources: List<Source> = emptyList(), val jioSaavn: Boolean = false, val lossless: Boolean = false)
+ 
+     /** A verified FLAC file for a song: who has it and what it measured. */
+     data class Flac(val url: String, val provider: String, val bits: Int, val rate: Int, val durationSec: Double, val headers: Map<String, String> = emptyMap())
+diff --git a/desktop/src/main/kotlin/com/opentune/desktop/DesktopServices.kt b/desktop/src/main/kotlin/com/opentune/desktop/DesktopServices.kt
+index 59cf4b7..136b77a 100644
+--- a/desktop/src/main/kotlin/com/opentune/desktop/DesktopServices.kt
++++ b/desktop/src/main/kotlin/com/opentune/desktop/DesktopServices.kt
+@@ -48,8 +48,8 @@ internal object Logging {
+  * the listener asks (UpdateInstaller).
+  */
+ internal object Updates {
+-    const val LATEST_API = "https://api.github.com/repos/justshivv/Opentune/releases/latest"
+-    const val LATEST_PAGE = "https://github.com/justshivv/Opentune/releases/latest"
++    const val LATEST_API = "https://api.github.com/repos/ejhay27/Melune/releases/latest"
++    const val LATEST_PAGE = "https://github.com/ejhay27/Melune/releases/latest"
+     private const val EVERY_MS = 6L * 60 * 60 * 1000
+     private val TAG = Regex("""/releases/tag/v?([0-9][0-9A-Za-z.\-]*)$""")
+ 
+@@ -63,7 +63,7 @@ internal object Updates {
+     )
+ 
+     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+-    private val prefs by lazy { appContext.getSharedPreferences("updates", 0) }
++    private val prefs by lazy { appContext.getSharedPreferences("melune_updates", 0) }
+     private val client by lazy { Http.client.newBuilder().followRedirects(false).followSslRedirects(false).callTimeout(10, TimeUnit.SECONDS).build() }
+ 
+     private val _enabled = MutableStateFlow(true)
+@@ -115,7 +115,7 @@ internal object Updates {
+ 
+     fun checkNow() { scope.launch { check() } }
+ 
+-    private fun pageFor(tag: String) = "https://github.com/justshivv/Opentune/releases/tag/$tag"
++    private fun pageFor(tag: String) = "https://github.com/ejhay27/Melune/releases/tag/$tag"
+ 
+     private suspend fun check() = withContext(Dispatchers.IO) {
+         if (_checking.value) return@withContext
+@@ -143,20 +143,14 @@ internal object Updates {
+ 
+     /** The latest release; null when there's none. Throws when GitHub can't be reached. */
+     private fun latestRelease(): Found? {
+-        val viaApi = runCatching {
+-            client.newCall(Request.Builder().url(LATEST_API).header("Accept", "application/vnd.github+json").build()).execute().use { r ->
+-                if (r.code == 404) return null
+-                kotlin.check(r.isSuccessful) { "GitHub's API answered ${r.code}" }
+-                parseRelease(JSONObject(r.body?.string().orEmpty()))
+-            }
+-        }
+-        viaApi.getOrNull()?.let { return it }
+-        System.err.println("[updates] ${viaApi.exceptionOrNull()?.message ?: "No release in the API's answer"}; reading the releases page")
+-        client.newCall(Request.Builder().url(LATEST_PAGE).head().build()).execute().use { r ->
+-            val location = r.header("Location") ?: error("No redirect (HTTP ${r.code})")
+-            val version = versionIn(location) ?: error("No version in $location")
+-            val tag = location.substringBefore('?').substringAfterLast('/')
+-            return Found(version, tag, pageFor(tag))
++        client.newCall(Request.Builder().url(LATEST_API).build()).execute().use { r ->
++            if (r.code == 404) return null
++            kotlin.check(r.isSuccessful)
++            val release = parseRelease(JSONObject(r.body?.string().orEmpty())) ?: return null
++            // An Android-only release is never a laptop update.
++            return release.takeIf { entry -> entry.assets.any { asset ->
++                asset.name == "Melune-v${entry.version}-windows-x64.zip"
++            } }
+         }
+     }
+ 
+diff --git a/desktop/src/main/kotlin/com/opentune/desktop/HomeLibrary.kt b/desktop/src/main/kotlin/com/opentune/desktop/HomeLibrary.kt
+index 344901e..d13225b 100644
+--- a/desktop/src/main/kotlin/com/opentune/desktop/HomeLibrary.kt
++++ b/desktop/src/main/kotlin/com/opentune/desktop/HomeLibrary.kt
+@@ -185,7 +185,7 @@ internal fun HomePage(onOpen: (ShelfItem) -> Unit, onOpenAny: (Any) -> Unit) {
+             }) {
+                 val since = remember { System.nanoTime() }
+                 ShelfScroller(ShelfKind.SQUARE) {
+-                    shelfItems(featured.map { p -> ShelfItem(p.title, "Playlist • NepTune picks", p.artwork, null, p.browseId) }, ShelfKind.SQUARE, since) { _, card ->
++                    shelfItems(featured.map { p -> ShelfItem(p.title, "Playlist • Melune picks", p.artwork, null, p.browseId) }, ShelfKind.SQUARE, since) { _, card ->
+                         SquareLockup(card, onOpen = { onOpen(card) }, onPlay = rememberCardPlay(card))
+                     }
+                 }
+diff --git a/desktop/src/main/kotlin/com/opentune/desktop/LinkSpeed.kt b/desktop/src/main/kotlin/com/opentune/desktop/LinkSpeed.kt
+new file mode 100644
+index 0000000..7c2c60f
+--- /dev/null
++++ b/desktop/src/main/kotlin/com/opentune/desktop/LinkSpeed.kt
+@@ -0,0 +1,18 @@
++package com.opentune.desktop
++
++/** Start light after an idle period. Only change encoding between decoder opens. */
++internal class LinkSpeed {
++    private var fastUntil = 0L
++    private var fastSamples = 0
++    @Synchronized fun report(bytes: Long, ms: Long, now: Long) {
++        if (bytes < 64 * 1024) return
++        if (bytes * 8 < 450 * ms) {
++            reset()
++        } else if (++fastSamples >= 2) {
++            fastUntil = now + 120_000
++            fastSamples = 2
++        }
++    }
++    @Synchronized fun reset() { fastUntil = 0; fastSamples = 0 }
++    @Synchronized fun light(now: Long) = now >= fastUntil
++}
+diff --git a/desktop/src/main/kotlin/com/opentune/desktop/ListenTogether.kt b/desktop/src/main/kotlin/com/opentune/desktop/ListenTogether.kt
+index 4ea64f6..6f42eef 100644
+--- a/desktop/src/main/kotlin/com/opentune/desktop/ListenTogether.kt
++++ b/desktop/src/main/kotlin/com/opentune/desktop/ListenTogether.kt
+@@ -465,7 +465,7 @@ private fun Invite(r: Together.Room) {
+                 )
+                 Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                     KeyPill(if (copied == "link") "Copied" else "Copy invite link", if (copied == "link") Glyph.Check else Glyph.Link) {
+-                        copyText("Listen with me on NepTune. Room code: ${r.code.pretty}\n${r.code.link}"); copied = "link"
++                        copyText("Listen with me on Melune. Room code: ${r.code.pretty}\n${r.code.link}"); copied = "link"
+                     }
+                     QuietPill(if (copied == "code") "Copied" else "Copy code", if (copied == "code") Glyph.Check else Glyph.Copy) {
+                         copyText(r.code.pretty); copied = "code"
+diff --git a/desktop/src/main/kotlin/com/opentune/desktop/Main.kt b/desktop/src/main/kotlin/com/opentune/desktop/Main.kt
+index ee50876..7b5c28e 100644
+--- a/desktop/src/main/kotlin/com/opentune/desktop/Main.kt
++++ b/desktop/src/main/kotlin/com/opentune/desktop/Main.kt
+@@ -33,7 +33,7 @@ fun main(args: Array<String>) {
+     if (!claimed) {
+         // The first may be a moment from listening, if it's only just started.
+         repeat(10) { if (instance.handOff(args.toList())) kotlin.system.exitProcess(0); Thread.sleep(300) }
+-        System.err.println("NepTune is already running and didn't answer.")
++        System.err.println("Melune is already running and didn't answer.")
+         kotlin.system.exitProcess(0)
+     }
+     CrashLog.install()
+@@ -118,7 +118,7 @@ fun main(args: Array<String>) {
+             onCloseRequest = close,
+             visible = shown,
+             onKeyEvent = Shortcuts::handle,
+-            title = "NepTune",
++            title = "Melune",
+             icon = rememberLogo(Logo.APP),
+             state = rememberWindowState(size = DpSize(1180.dp, 760.dp)),
+             // On Windows the app draws its own title bar (see WindowsFrame), and on Windows 11 the
+@@ -251,7 +251,7 @@ internal object CrashLog {
+         System.setOut(Tee(System.out, file))
+         System.setErr(Tee(System.err, file))
+         val rt = Runtime.getRuntime()
+-        note("NepTune Classic ${System.getProperty("jpackage.app-version") ?: "dev"} on ${System.getProperty("os.name")} ${System.getProperty("os.version")} (${System.getProperty("os.arch")}), Java ${System.getProperty("java.version")}, ${rt.availableProcessors()} cores, up to ${rt.maxMemory() / 1_048_576} MB")
++        note("Melune Classic ${System.getProperty("jpackage.app-version") ?: "dev"} on ${System.getProperty("os.name")} ${System.getProperty("os.version")} (${System.getProperty("os.arch")}), Java ${System.getProperty("java.version")}, ${rt.availableProcessors()} cores, up to ${rt.maxMemory() / 1_048_576} MB")
+         Thread({
+             var tick = 0
+             var stuckSince = 0L
+@@ -317,7 +317,7 @@ internal object CrashLog {
+         val rt = Runtime.getRuntime()
+         val text = buildString {
+             appendLine("---- ${java.time.ZonedDateTime.now()} ----")
+-            appendLine("NepTune Classic ${System.getProperty("jpackage.app-version") ?: "dev"} on ${System.getProperty("os.name")} ${System.getProperty("os.version")} (${System.getProperty("os.arch")}), Java ${System.getProperty("java.version")}")
++            appendLine("Melune Classic ${System.getProperty("jpackage.app-version") ?: "dev"} on ${System.getProperty("os.name")} ${System.getProperty("os.version")} (${System.getProperty("os.arch")}), Java ${System.getProperty("java.version")}")
+             appendLine("Memory: ${(rt.totalMemory() - rt.freeMemory()) / 1_048_576} MB used of ${rt.maxMemory() / 1_048_576} MB")
+             appendLine("Thread: ${thread.name}")
+             appendLine(error.stackTraceToString())
+diff --git a/desktop/src/main/kotlin/com/opentune/desktop/MiniWindow.kt b/desktop/src/main/kotlin/com/opentune/desktop/MiniWindow.kt
+index 87548b4..a087594 100644
+--- a/desktop/src/main/kotlin/com/opentune/desktop/MiniWindow.kt
++++ b/desktop/src/main/kotlin/com/opentune/desktop/MiniWindow.kt
+@@ -199,7 +199,7 @@ internal class MiniPrefs(private val prefs: android.content.SharedPreferences) {
+  * carry on as they are.
+  *
+  * Opened from the top bar's button, Ctrl+Shift+M or the tray. Opening it minimises the main
+- * window (a setting); "Back to NepTune" brings that back and closes the mini player. With the
++ * window (a setting); "Back to Melune" brings that back and closes the mini player. With the
+  * main window closed into the tray, the mini player stays; without a tray, closing the main
+  * window while the mini player is open only hides it, and closing the mini player then brings
+  * the main window back, so the music never stops because a window closed.
+@@ -335,7 +335,7 @@ internal object MiniWindow {
+         if (!WindowsFrame.isWindows11 || seeThrough || handle == 0L) return
+         runCatching {
+             WindowsFrame.api?.dwm?.DwmSetWindowAttribute(Pointer(handle), DWMWA_WINDOW_CORNER_PREFERENCE, intArrayOf(DWMWCP_ROUND), 4)
+-        }.onFailure { System.err.println("NepTune: mini player corners not rounded: $it") }
++        }.onFailure { System.err.println("Melune: mini player corners not rounded: $it") }
+     }
+ 
+     /**
+@@ -409,7 +409,7 @@ internal fun MiniPlayerWindow(appShown: Boolean, keepsRunning: Boolean, showApp:
+     Window(
+         onCloseRequest = close,
+         state = state,
+-        title = "NepTune mini player",
++        title = "Melune mini player",
+         icon = rememberLogo(Logo.APP),
+         undecorated = true,
+         transparent = MiniWindow.seeThrough,
+diff --git a/desktop/src/main/kotlin/com/opentune/desktop/NowPlaying.kt b/desktop/src/main/kotlin/com/opentune/desktop/NowPlaying.kt
+index 1c6dc45..93e773d 100644
+--- a/desktop/src/main/kotlin/com/opentune/desktop/NowPlaying.kt
++++ b/desktop/src/main/kotlin/com/opentune/desktop/NowPlaying.kt
+@@ -585,14 +585,12 @@ private fun PlayerTitleRow(song: Song) {
+ /** The seek bar, with where the song is, how it's playing and what's left under it. */
+ @Composable
+ private fun PlayerSeekRow(song: Song) {
+-    val quality by Player.quality.collectAsState()
+     val progress = rememberProgress(song)
+     SeekBar(progress, Modifier.padding(top = 10.dp))
+     Box(Modifier.fillMaxWidth()) {
+         val times = Type.caption.copy(fontFeatureSettings = "tnum")
+         val grey = Color.White.copy(alpha = 0.6f)
+         Text(Time.format(progress.positionMs), style = times, color = grey, modifier = Modifier.align(Alignment.CenterStart))
+-        QualityLabel(quality, Modifier.align(Alignment.Center))
+         Text(
+             "-" + Time.format((progress.durationMs - progress.positionMs).coerceAtLeast(0)), style = times,
+             color = grey, modifier = Modifier.align(Alignment.CenterEnd),
+diff --git a/desktop/src/main/kotlin/com/opentune/desktop/Player.kt b/desktop/src/main/kotlin/com/opentune/desktop/Player.kt
+index 38beb21..934d77e 100644
+--- a/desktop/src/main/kotlin/com/opentune/desktop/Player.kt
++++ b/desktop/src/main/kotlin/com/opentune/desktop/Player.kt
+@@ -548,7 +548,7 @@ object Player {
+             engine?.let(::release); engine = null
+             ++generation
+         }
+-        val found = upgrades[song.videoId]?.takeIf { System.currentTimeMillis() - it.at < UPGRADE_KEEP_MS }
++        val found = upgrades[song.videoId]?.takeIf { !Relay.light() && System.currentTimeMillis() - it.at < UPGRADE_KEEP_MS }
+         val begin = { if (found != null) start(song, gen, found, takeover = false, atMs = atMs) else startBase(song, gen, atMs) }
+         // Away from a bit-perfect FLAC, the next song waits for its device in the background, not on the window's thread.
+         if (closing.isEmpty()) begin()
+@@ -559,6 +559,9 @@ object Player {
+     /** Better sources for the song now playing, then the next song's, so it can start in its best quality. */
+     private fun followUp(song: Song, i: Int, gen: Int) {
+         upgradeJob = scope.launch {
++            // Give the current track an uncontested start before optional source lookups.
++            delay(12_000)
++            if (Relay.light() || generation != gen || !_playing.value || positionMs() < 9_000) return@launch
+             findUpgrades(song, gen)
+             _queue.value.getOrNull(i + 1)?.let { following -> aheadJob = scope.launch { lookAhead(following) } }
+         }
+@@ -600,7 +603,8 @@ object Player {
+      * YouTube through the relay, or your server's own file: what every song starts from.
+      * A YouTube song plays its Opus stream, YouTube's best; if that fails, its AAC one.
+      */
+-    private fun startBase(song: Song, gen: Int, atMs: Long = 0, kind: Streams.Kind = Streams.Kind.OPUS) {
++    private fun startBase(song: Song, gen: Int, atMs: Long = 0,
++                          kind: Streams.Kind = if (Relay.light()) Streams.Kind.LIGHT else Streams.Kind.OPUS, attempt: Int = 0) {
+         val address = addressOf(song.videoId, kind) ?: return fail(song, gen, atMs)
+         val late = Late<FfmpegEngine>()
+         val e = FfmpegEngine(
+@@ -617,10 +621,20 @@ object Player {
+             onError = { message ->
+                 val e = late.v
+                 val mine = synchronized(gate) { (gen == generation && engine === e).also { if (it) engine = null } }
+-                val at = runCatching { e.positionMs() }.getOrDefault(atMs)
++                val at = runCatching { e.positionMs() }.getOrNull()?.takeIf { it > 0 } ?: atMs
+                 e.dispose()
+                 if (!mine) return@FfmpegEngine
+-                if (kind == Streams.Kind.OPUS && isYouTubeId(song.videoId)) {
++                if (isYouTubeId(song.videoId) && attempt < 3) {
++                    _quality.value = null
++                    _loading.value = true
++                    _playing.value = false
++                    scope.launch {
++                        delay(500L shl attempt)
++                        if (synchronized(gate) { generation == gen && engine == null }) {
++                            startBase(song, gen, at, if (attempt == 1) Streams.Kind.AAC else Streams.Kind.LIGHT, attempt + 1)
++                        }
++                    }
++                } else if (kind == Streams.Kind.OPUS && isYouTubeId(song.videoId)) {
+                     System.err.println("Player: ${song.videoId}: Opus failed ($message), trying AAC")
+                     _quality.value = null
+                     startBase(song, gen, at, Streams.Kind.AAC)
+@@ -640,7 +654,7 @@ object Player {
+ 
+     private fun baseQuality(song: Song, kind: Streams.Kind): Quality = when {
+         Subsonic.isSubsonic(song.videoId) -> Quality("Your server", "Original file")
+-        kind == Streams.Kind.OPUS -> Quality("YouTube", Streams.known(song.videoId, Streams.Kind.OPUS)?.let { "Opus ${it.kbps} kbps" } ?: "Opus")
++        kind != Streams.Kind.AAC -> Quality("YouTube", Streams.known(song.videoId, kind)?.let { "Opus ${it.kbps} kbps" } ?: "Opus")
+         else -> Quality("YouTube", Streams.known(song.videoId)?.let { "AAC ${it.kbps} kbps" } ?: "AAC")
+     }
+ 
+@@ -829,9 +843,9 @@ object Player {
+ 
+     /** Must be called holding [gate]. A bit-perfect FLAC can't share the bus, so it isn't made ahead. */
+     private fun prepare(song: Song): Prepared? {
+-        val upgrade = upgrades[song.videoId]?.takeIf { System.currentTimeMillis() - it.at < UPGRADE_KEEP_MS && !(it.flac != null && bitPerfect) }
++        val upgrade = upgrades[song.videoId]?.takeIf { !Relay.light() && System.currentTimeMillis() - it.at < UPGRADE_KEEP_MS && !(it.flac != null && bitPerfect) }
+         val p = Prepared(song, upgrade)
+-        val address = upgrade?.flac?.url ?: upgrade?.saavn ?: addressOf(song.videoId, Streams.Kind.OPUS) ?: return null
++        val address = upgrade?.flac?.url ?: upgrade?.saavn ?: addressOf(song.videoId, Streams.Kind.LIGHT) ?: return null
+         val late = Late<FfmpegEngine>()
+         val e = late.set(FfmpegEngine(
+             address, startAtMs = { 0 }, autoplay = false,
+@@ -884,7 +898,7 @@ object Player {
+         }
+         _index.value = i
+         _error.value = null
+-        _quality.value = p.upgrade?.let(::qualityOf) ?: baseQuality(p.song, Streams.Kind.OPUS)
++        _quality.value = p.upgrade?.let(::qualityOf) ?: baseQuality(p.song, Streams.Kind.LIGHT)
+         _loading.value = !p.engine.voice.primed
+         _playing.value = wanted
+         if (p.duration > 0) _durationOf.value = p.song.videoId to p.duration
+@@ -934,7 +948,7 @@ object Player {
+ 
+     /** Finds the next song's sources before it plays. */
+     private suspend fun lookAhead(song: Song) {
+-        if (!isYouTubeId(song.videoId) || upgrades[song.videoId]?.let { System.currentTimeMillis() - it.at < UPGRADE_KEEP_MS } == true) return
++        if (Relay.light() || !isYouTubeId(song.videoId) || upgrades[song.videoId]?.let { System.currentTimeMillis() - it.at < UPGRADE_KEEP_MS } == true) return
+         val listed = song.durationText?.let(::seconds) ?: return
+         val wanted = JioSaavn.Wanted(song.title, song.artist, song.albumName, listed)
+         val flac = runCatching { Addons.findFlac(wanted) }.getOrNull()
+@@ -943,6 +957,7 @@ object Player {
+     }
+ 
+     private fun offer(song: Song, gen: Int, upgrade: Upgrade) {
++        if (Relay.light()) return
+         val known = upgrades[song.videoId]
+         if (known == null || known.rank <= upgrade.rank) upgrades[song.videoId] = upgrade
+         if (synchronized(gate) { gen == generation } && upgrade.rank > rankNow()) start(song, gen, upgrade, takeover = true)
+diff --git a/desktop/src/main/kotlin/com/opentune/desktop/Relay.kt b/desktop/src/main/kotlin/com/opentune/desktop/Relay.kt
+index 145a4aa..336a5dc 100644
+--- a/desktop/src/main/kotlin/com/opentune/desktop/Relay.kt
++++ b/desktop/src/main/kotlin/com/opentune/desktop/Relay.kt
+@@ -16,8 +16,12 @@ import okhttp3.Request
+  * what comes back, seeking included. A refused address is looked up afresh.
+  */
+ object Relay {
++    private val speed = LinkSpeed()
++    private fun now() = System.nanoTime() / 1_000_000
++    fun light() = speed.light(now())
++
+     /** YouTube serves large ranges slowly; a megabyte at a time keeps it quick. */
+-    private const val PIECE = 1L shl 20
++    private const val PIECE = 128L shl 10
+ 
+     private val server: HttpServer by lazy {
+         HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 16).apply {
+@@ -33,7 +37,7 @@ object Relay {
+ 
+     private fun serve(exchange: HttpExchange) {
+         val name = exchange.requestURI.path.removePrefix("/song/")
+-        val kind = Streams.Kind.entries.firstOrNull { name.endsWith(".${it.extension}") } ?: return exchange.sendResponseHeaders(404, -1)
++        val kind = Streams.Kind.entries.sortedByDescending { it.extension.length }.firstOrNull { name.endsWith(".${it.extension}") } ?: return exchange.sendResponseHeaders(404, -1)
+         val videoId = name.removeSuffix(".${kind.extension}").takeIf { it.matches(VIDEO_ID) }
+             ?: return exchange.sendResponseHeaders(404, -1)
+         var stream = runCatching { runBlocking { Streams.resolve(videoId, kind = kind) } }.getOrElse {
+@@ -62,22 +66,45 @@ object Relay {
+         exchange.sendResponseHeaders(if (partial) 206 else 200, to - from + 1)
+         if (exchange.requestMethod == "HEAD") return
+         val out = exchange.responseBody
++        // Keep the representation fixed for every seek on this engine.
++        // A retry starts after the last successful write, even after a short body.
++        val buffer = ByteArray(8192)
+         var at = from
++        var failures = 0
+         while (at <= to) {
++            val started = now()
++            val first = at
+             val end = minOf(to, at + PIECE - 1)
+-            val piece = Request.Builder().url(stream.url).header("Range", "bytes=$at-$end").build()
+-            Http.client.newCall(piece).execute().use { r ->
+-                if (!r.isSuccessful) {
+-                    Streams.forget(videoId)
+-                    return
++            val piece = Request.Builder().url(stream.url).header("Range", "bytes=$at-$end")
++                .header("Accept-Encoding", "identity").build()
++            try {
++                audio.newCall(piece).execute().use { r ->
++                    if (r.code == 403 || r.code == 410) { Streams.forget(videoId); return }
++                    if (r.code != 206 || !validRange(r.header("Content-Range"), at, end, size)) return
++                    val input = r.body!!.byteStream()
++                    while (at <= end) {
++                        val count = input.read(buffer, 0, minOf(buffer.size.toLong(), end - at + 1).toInt())
++                        if (count < 0) throw java.io.EOFException()
++                        try { out.write(buffer, 0, count) } catch (_: java.io.IOException) { return }
++                        at += count
++                        failures = 0
++                    }
+                 }
+-                // The engine closing its connection (a seek, the next song) ends this early, which is fine.
+-                runCatching { r.body!!.byteStream().copyTo(out) }.onFailure { return }
++                speed.report(at - first, now() - started, now())
++            } catch (_: java.io.IOException) {
++                speed.reset()
++                if (++failures > 2) return
++                Thread.sleep(200L * failures)
+             }
+-            at = end + 1
+         }
+     }
+ 
++    private val audio = Http.client.newBuilder().callTimeout(0, java.util.concurrent.TimeUnit.SECONDS)
++        .readTimeout(4, java.util.concurrent.TimeUnit.SECONDS).build()
++
++    internal fun validRange(value: String?, at: Long, end: Long, size: Long): Boolean =
++        value == "bytes $at-$end/$size"
++
+     /** The stream's full length, from a one-byte request. */
+     private fun length(url: String): Long {
+         val probe = Request.Builder().url(url).header("Range", "bytes=0-0").build()
+diff --git a/desktop/src/main/kotlin/com/opentune/desktop/RoomPlayer.kt b/desktop/src/main/kotlin/com/opentune/desktop/RoomPlayer.kt
+index e277491..8969cec 100644
+--- a/desktop/src/main/kotlin/com/opentune/desktop/RoomPlayer.kt
++++ b/desktop/src/main/kotlin/com/opentune/desktop/RoomPlayer.kt
+@@ -35,6 +35,7 @@ internal object DesktopRoomPlayer : RoomPlayer {
+     override val isBuffering: StateFlow<Boolean> = Player.loading
+     override val seeks = Player.seeks
+ 
++    override fun durationOf(id: String) = if (Player.current?.videoId == id) Player.durationMs() else 0L
+     override fun currentPositionMs(): Long = Player.positionMs()
+     override fun setRate(rate: Float) = Unit
+     override fun play() = Player.play()
+diff --git a/desktop/src/main/kotlin/com/opentune/desktop/SettingsPage.kt b/desktop/src/main/kotlin/com/opentune/desktop/SettingsPage.kt
+index 7a54ae7..49d3d82 100644
+--- a/desktop/src/main/kotlin/com/opentune/desktop/SettingsPage.kt
++++ b/desktop/src/main/kotlin/com/opentune/desktop/SettingsPage.kt
+@@ -357,7 +357,6 @@ private fun PlaybackSection() {
+     val playback by AppSettings.playback.collectAsState()
+     val sound by AppSettings.sound.collectAsState()
+     val sleep by Player.sleep.collectAsState()
+-    val bitPerfect by AudioDevices.bitPerfect.collectAsState()
+     Section("Playback") {
+         ToggleRow("Autoplay", "When the queue ends, keep going with similar songs", playback.autoplay, AppSettings::setAutoplay)
+         OutputDeviceRow()
+@@ -367,7 +366,7 @@ private fun PlaybackSection() {
+             label = { if (it == 0) "Off" else "$it s" },
+         ) { s -> AppSettings.updatePlayback { it.copy(crossfadeSeconds = s) } }
+         ToggleRow(
+-            "Even out loudness", "Brings YouTube songs to one level, using YouTube's own measure of each",
++            "Even out loudness", "Keeps songs at a similar volume",
+             playback.loudnessNormalization, { on -> AppSettings.updatePlayback { it.copy(loudnessNormalization = on) } },
+         )
+         if (playback.loudnessNormalization) {
+@@ -376,12 +375,6 @@ private fun PlaybackSection() {
+                 label = { it.label }, summary = { it.summary },
+             ) { level -> AppSettings.updatePlayback { it.copy(volumeLevel = level) } }
+         }
+-        ToggleRow(
+-            "Bit-perfect lossless",
+-            if (NativeAudio.exclusiveSupported) "An add-on's FLAC goes to the device at its own rate and depth, with the device to itself. No equalizer, crossfade or levelling on it"
+-            else "An add-on's FLAC goes to the device at its own rate and depth. No equalizer, crossfade or levelling on it",
+-            bitPerfect, AudioDevices::setBitPerfect,
+-        )
+         SliderRow(
+             "Speed", sound.speed, 0.5f..2f, "%.2f×".format(sound.speed),
+             reset = if (sound.speed != 1f) ({ AppSettings.updateSound { it.copy(speed = 1f) } }) else null,
+@@ -580,7 +573,7 @@ private fun AppearanceSection() {
+             ToggleRow("Pure black", "A black background in the dark theme, rather than a dark grey", theme.pureBlack, { on -> AppSettings.updateTheme { it.copy(pureBlack = on) } })
+             ToggleRow("Colour from the song", "A soft wash of the playing cover's colour behind the pages", theme.colorFromArtwork, { on -> AppSettings.updateTheme { it.copy(colorFromArtwork = on) } })
+             AccentRow(theme.seedColor)
+-            // The first choice is Outfit here, NepTune's own typeface, rather than the system's own sans.
++            // The first choice is Outfit here, Melune's own typeface, rather than the system's own sans.
+             // The phone's separate Outfit choice is the same face, so it shows as this one.
+             SegmentedRow(
+                 "Font", choices = listOf(AppFont.SYSTEM, AppFont.SERIF, AppFont.MONO),
+@@ -622,7 +615,7 @@ private fun AppearanceSection() {
+                     val tray by TrayPrefs.keepPlaying.collectAsState()
+                     ToggleRow("Keep playing in the tray", "Closing the window leaves the music playing; the tray icon brings it back or quits", tray, TrayPrefs::setKeepPlaying)
+                 }
+-                ToggleRow("Minimise when the mini player opens", "The mini player stands in for the window; its Back to NepTune button brings the window back", MiniWindow.minimiseApp.collectAsState().value, MiniWindow::setMinimiseApp)
++                ToggleRow("Minimise when the mini player opens", "The mini player stands in for the window; its Back to Melune button brings the window back", MiniWindow.minimiseApp.collectAsState().value, MiniWindow::setMinimiseApp)
+                 if (WindowsFrame.isWindows) WindowRows()
+             }
+         }
+@@ -668,9 +661,9 @@ private fun AccentRow(chosen: Int) {
+ private fun WindowRows() {
+     val own by WindowsFrame.ownFrame.collectAsState()
+     ToggleRow(
+-        "NepTune's own title bar",
++        "Melune's own title bar",
+         "Close, minimise and zoom at the head of the sidebar, and the window is moved by the empty parts of the bars." +
+-            if (own != WindowsFrame.drawn) " Takes effect when NepTune next opens." else "",
++            if (own != WindowsFrame.drawn) " Takes effect when Melune next opens." else "",
+         own,
+         { WindowsFrame.setOwnFrame(it) },
+     )
+@@ -679,7 +672,7 @@ private fun WindowRows() {
+         val inUse = WindowsFrame.rendererOf(WindowsFrame.drawingWith)
+         SegmentedRow(
+             "Renderer",
+-            detail = "How the window is drawn${inUse?.let { " (now ${it.label})" } ?: ""}. Automatic is OpenGL, or Direct3D with Mica or Acrylic on. If NepTune closes on its own as it opens, the next start moves to another by itself. Takes effect when NepTune next opens.",
++            detail = "How the window is drawn${inUse?.let { " (now ${it.label})" } ?: ""}. Automatic is OpenGL, or Direct3D with Mica or Acrylic on. If Melune closes on its own as it opens, the next start moves to another by itself. Takes effect when Melune next opens.",
+             choices = WindowsFrame.Renderer.entries, selected = renderer, label = { it.label },
+         ) { WindowsFrame.setRenderer(it) }
+     }
+@@ -692,7 +685,7 @@ private fun WindowRows() {
+         SegmentedRow(
+             "Window material",
+             detail = "Mica or Acrylic shows the desktop's colour through the window. Off is the plain window, the steadiest on every computer." +
+-                if (restart) " Takes effect when NepTune next opens." else "",
++                if (restart) " Takes effect when Melune next opens." else "",
+             choices = WindowsFrame.Material.entries, selected = material, label = { it.label },
+         ) { WindowsFrame.setMaterial(it, dark) }
+     }
+@@ -758,7 +751,7 @@ private fun ConnectedRows() {
+         detail = when (discordStatus) {
+             DiscordPresence.Status.Connected -> "The song you play shows on your Discord profile while the Discord app is open."
+             DiscordPresence.Status.NotRunning -> "Waiting for the Discord app. Open it on this computer and the song shows on your profile."
+-            DiscordPresence.Status.NoApp -> "Needs a Discord application named NepTune, which the card is titled with. Paste its id below."
++            DiscordPresence.Status.NoApp -> "Needs a Discord application named Melune, which the card is titled with. Paste its id below."
+             DiscordPresence.Status.Off -> "Show the song you play on your Discord profile, through the Discord app on this computer."
+         },
+         modifier = Modifier.toggleable(discord, role = Role.Switch, onValueChange = DiscordPresence::setEnabled)
+@@ -774,7 +767,7 @@ private fun ConnectedRows() {
+         FieldRow(
+             "Application ID", appId, { appId = it; if (it.isBlank() || it.trim().matches(Regex("[0-9]{17,20}"))) DiscordPresence.setOwnAppId(it) },
+             placeholder = "17 to 20 digits", inset = ICON_INSET,
+-            detail = "This build has no Discord application of its own. Create one named NepTune at discord.com/developers/applications and paste its Application ID.",
++            detail = "This build has no Discord application of its own. Create one named Melune at discord.com/developers/applications and paste its Application ID.",
+             problem = if (valid) null else "An application id is 17 to 20 digits.",
+         )
+     }
+@@ -921,9 +914,9 @@ private fun AboutSection() {
+     // Read so a configuration pushed from the dashboard redraws these links.
+     com.opentune.data.config.RemoteConfig.state.collectAsState().value
+     val config = com.opentune.data.config.RemoteConfig.current
+-    Section("About", footer = "NepTune is free and open source. Report bugs, suggest features and share the add-ons you build.") {
++    Section("About", footer = "Melune is free and open source. Report bugs, suggest features and share the add-ons you build.") {
+         SettingRow(
+-            "NepTune ${BuildConfig.VERSION_NAME} for computers",
++            "Melune ${BuildConfig.VERSION_NAME} for computers",
+             detail = "Settings and playlists are kept in ${appContext.getFilesDir().parentFile.absolutePath}.",
+             leading = { androidx.compose.foundation.Image(rememberLogo(Logo.APP), null, Modifier.size(28.dp).clip(RoundedCornerShape(9.dp))) },
+         )
+@@ -932,8 +925,8 @@ private fun AboutSection() {
+         listOf(
+             Triple("Source code", "GitHub", config.github) to (Glyph.Code to Color(0xFF24292F)),
+             Triple("Community", "Discord", config.discord) to (null to Brand.Discord),
+-            Triple("NepTune for Android", "Download", "${config.github.trimEnd('/')}/releases/latest") to (Glyph.Phone to Color(0xFF2FA84F)),
+-            Triple("NepTune on TV", null, config.tv) to (Glyph.Tv to Color(0xFF3478F6)),
++            Triple("Melune for Android", "Download", "${config.github.trimEnd('/')}/releases/latest") to (Glyph.Phone to Color(0xFF2FA84F)),
++            Triple("Melune on TV", null, config.tv) to (Glyph.Tv to Color(0xFF3478F6)),
+             Triple("Web player", null, config.web) to (Glyph.Globe to Color(0xFF8E5BD8)),
+             Triple("Build an add-on", null, "https://justshivv.github.io/Opentune/addons/") to (Glyph.Wrench to Color(0xFFE5483A)),
+         ).plus(
+@@ -965,16 +958,16 @@ private fun AboutSection() {
+ private fun DiscordCardRows() {
+     val card by DiscordPresence.card.collectAsState()
+     val nested = Modifier.hairline(ICON_INSET).padding(start = ICON_INSET - TEXT_INSET)
+-    ToggleRow("Lead with the song", "Member lists show the song's title rather than NepTune", card.leadWithSong, { on -> DiscordPresence.setCard { it.copy(leadWithSong = on) } }, nested)
++    ToggleRow("Lead with the song", "Member lists show the song's title rather than Melune", card.leadWithSong, { on -> DiscordPresence.setCard { it.copy(leadWithSong = on) } }, nested)
+     ToggleRow("Listen button", "A button under the card that opens the song on YouTube Music", card.listenButton, { on -> DiscordPresence.setCard { it.copy(listenButton = on) } }, nested)
+     if (card.listenButton) FieldRow(
+         "Listen button text", card.listenLabel, { v -> DiscordPresence.setCard { it.copy(listenLabel = v.take(32)) } },
+         placeholder = "Listen on YouTube Music", inset = ICON_INSET,
+     )
+-    ToggleRow("NepTune button", "A button under the card that opens NepTune's page", card.openTuneButton, { on -> DiscordPresence.setCard { it.copy(openTuneButton = on) } }, nested)
++    ToggleRow("Melune button", "A button under the card that opens Melune's page", card.openTuneButton, { on -> DiscordPresence.setCard { it.copy(openTuneButton = on) } }, nested)
+     if (card.openTuneButton) FieldRow(
+-        "NepTune button text", card.openTuneLabel, { v -> DiscordPresence.setCard { it.copy(openTuneLabel = v.take(32)) } },
+-        placeholder = "Visit NepTune", inset = ICON_INSET,
++        "Melune button text", card.openTuneLabel, { v -> DiscordPresence.setCard { it.copy(openTuneLabel = v.take(32)) } },
++        placeholder = "Visit Melune", inset = ICON_INSET,
+     )
+ }
+ 
+diff --git a/desktop/src/main/kotlin/com/opentune/desktop/SourcesPage.kt b/desktop/src/main/kotlin/com/opentune/desktop/SourcesPage.kt
+index be4c068..e0751a3 100644
+--- a/desktop/src/main/kotlin/com/opentune/desktop/SourcesPage.kt
++++ b/desktop/src/main/kotlin/com/opentune/desktop/SourcesPage.kt
+@@ -66,18 +66,18 @@ internal fun SourcesSection() {
+     LaunchedEffect(Unit) { Addons.syncPublished(force = true) }
+     Sections("Audio sources") {
+         Text(
+-            "Songs start from YouTube straight away. These are asked at the same time, and the best answer takes over at the same point in the song.",
++            "Optional sources for your library.",
+             style = rowDetailStyle().copy(lineHeight = 18.sp), color = inkSecondary(),
+             modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+         )
+         RowsCard {
+             ToggleRow(
+-                "JioSaavn", "320 kbps AAC, when no add-on has the song in FLAC", saavn, Addons::setJioSaavn,
++                "JioSaavn", "Another source for songs", saavn, Addons::setJioSaavn,
+                 leading = { LetterTile("J", Brand.JioSaavn, Brand.JioSaavnInk) },
+             )
+             ToggleRow(
+-                "Lossless from add-ons",
+-                "Verified FLAC, sent to your sound card at its own sample rate and bit depth. The equalizer and speed don't change it.",
++                "Use add-ons",
++                "Play music from your connected sources.",
+                 lossless, Addons::setLossless,
+                 leading = { IconTile(Glyph.AudioLines, Color(0xFFE5483A)) },
+             )
+@@ -89,7 +89,7 @@ internal fun SourcesSection() {
+             exit = if (still) fadeOut(snap()) else shrinkVertically() + fadeOut(),
+         ) {
+             Column {
+-                CardHeading("Lossless add-ons")
++                CardHeading("Connected sources")
+                 RowsCard {
+                     if (sources.isEmpty()) NoteRow("No add-ons yet. NepTune's own appear here when they're published; you can add others below.")
+                     sources.forEachIndexed { i, source -> SourceRow(source, first = i == 0, last = i == sources.lastIndex) }
+diff --git a/desktop/src/main/kotlin/com/opentune/desktop/Streams.kt b/desktop/src/main/kotlin/com/opentune/desktop/Streams.kt
+index 175dab3..c7bde95 100644
+--- a/desktop/src/main/kotlin/com/opentune/desktop/Streams.kt
++++ b/desktop/src/main/kotlin/com/opentune/desktop/Streams.kt
+@@ -26,7 +26,7 @@ object Streams {
+     data class Stream(val url: String, val kbps: Int, val mimeType: String)
+ 
+     /** Which of a song's streams: AAC for JavaFX, or Opus (YouTube's best) for FFmpeg. */
+-    enum class Kind(val extension: String) { AAC("m4a"), OPUS("webm") }
++    enum class Kind(val extension: String) { AAC("m4a"), OPUS("webm"), LIGHT("lite.webm") }
+ 
+     /** YouTube's addresses last about six hours; reused for well under that. */
+     private const val KEEP_MS = 60 * 60 * 1000L
+@@ -61,7 +61,10 @@ object Streams {
+     internal fun pick(streams: List<AudioStream>, kind: Kind = Kind.AAC): AudioStream? = streams
+         .filter { !it.content.isNullOrBlank() && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
+         .filter { if (kind == Kind.AAC) it.format?.mimeType == "audio/mp4" else it.format?.mimeType == "audio/webm" }
+-        .maxByOrNull { it.averageBitrate }
++        .let { options ->
++            if (kind == Kind.LIGHT) options.minByOrNull { kotlin.math.abs(it.averageBitrate - 50) }
++            else options.maxByOrNull { it.averageBitrate }
++        }
+ 
+     /** The stream already found for [videoId], for saying what's playing. */
+     fun known(videoId: String, kind: Kind = Kind.AAC): Stream? = found[key(videoId, kind)]?.second
+diff --git a/desktop/src/main/kotlin/com/opentune/desktop/Tray.kt b/desktop/src/main/kotlin/com/opentune/desktop/Tray.kt
+index da6277a..42a5be0 100644
+--- a/desktop/src/main/kotlin/com/opentune/desktop/Tray.kt
++++ b/desktop/src/main/kotlin/com/opentune/desktop/Tray.kt
+@@ -33,7 +33,7 @@ internal fun ApplicationScope.TrayMenu(onShow: () -> Unit, onQuit: () -> Unit) {
+     val song = queue.getOrNull(index)
+     Tray(
+         icon = rememberLogo(Logo.APP),
+-        tooltip = song?.let { "NepTune · ${it.title} · ${it.artist}" } ?: "NepTune",
++        tooltip = song?.let { "Melune · ${it.title} · ${it.artist}" } ?: "Melune",
+         onAction = onShow,
+         menu = {
+             song?.let { Item("${it.title} · ${it.artist}", enabled = false, onClick = {}) }
+@@ -41,7 +41,7 @@ internal fun ApplicationScope.TrayMenu(onShow: () -> Unit, onQuit: () -> Unit) {
+             Item("Next", enabled = song != null, onClick = Player::next)
+             Item("Previous", enabled = song != null, onClick = Player::previous)
+             Separator()
+-            Item("Show NepTune", onClick = onShow)
++            Item("Show Melune", onClick = onShow)
+             Item(if (mini) "Close the mini player" else "Mini player", onClick = MiniWindow::toggle)
+             // A window that opens and stays black (an older Intel graphics driver) is still
+             // running, so the start guard never moves it to another renderer. From here the
+diff --git a/desktop/src/main/kotlin/com/opentune/desktop/VaultUi.kt b/desktop/src/main/kotlin/com/opentune/desktop/VaultUi.kt
+index 0431034..8529600 100644
+--- a/desktop/src/main/kotlin/com/opentune/desktop/VaultUi.kt
++++ b/desktop/src/main/kotlin/com/opentune/desktop/VaultUi.kt
+@@ -43,20 +43,20 @@ private fun KeyringChoice(onDismiss: () -> Unit) {
+     ) {
+         Column {
+             Text(
+-                "NepTune keeps your sign-ins (YouTube Music, Last.fm, Subsonic) encrypted with a key from your " +
++                "Melune keeps your sign-ins (YouTube Music, Last.fm, Subsonic) encrypted with a key from your " +
+                     "system's keyring, and none answered on this computer.",
+                 style = PageType.cardLine, color = PageInk.grey,
+             )
+             Spacer(Modifier.height(10.dp))
+             Text(
+                 "You can keep them in files in your home folder that only your user can read, but they won't be " +
+-                    "encrypted. Or keep them only until you quit NepTune and sign in again next time.",
++                    "encrypted. Or keep them only until you quit Melune and sign in again next time.",
+                 style = PageType.cardLine, color = PageInk.grey,
+             )
+             if (com.sun.jna.Platform.isLinux()) {
+                 Spacer(Modifier.height(10.dp))
+                 Text(
+-                    "Installing GNOME Keyring or KWallet and starting NepTune again keeps them encrypted.",
++                    "Installing GNOME Keyring or KWallet and starting Melune again keeps them encrypted.",
+                     style = PageType.cardLine, color = PageInk.grey,
+                 )
+             }
+@@ -100,7 +100,7 @@ internal fun UpdateBanner(modifier: Modifier = Modifier, onOpen: () -> Unit) {
+         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+         horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
+     ) {
+-        Text("NepTune ${f.version} is out", style = PageType.cardLine, color = PageInk.text)
++        Text("Melune ${f.version} is out", style = PageType.cardLine, color = PageInk.text)
+         PageButton("See update", primary = true) { onOpen() }
+         androidx.compose.material3.IconButton(onClick = { Updates.dismiss(f.version) }) {
+             androidx.compose.material3.Icon(Glyph.Close, "Not now", tint = inkSecondary())
+@@ -126,10 +126,10 @@ internal fun UpdateAndUsageRows() {
+     val notes = f?.notes?.takeIf { it.isNotBlank() }
+     val status = when {
+         checking -> "Checking…"
+-        f != null -> "NepTune ${f.version} is out. You have $current."
+-        failed -> "Couldn't reach GitHub. You have NepTune $current."
++        f != null -> "Melune ${f.version} is out. You have $current."
++        failed -> "Couldn't reach GitHub. You have Melune $current."
+         checked > 0 -> "You have the latest version, $current."
+-        else -> "You have NepTune $current."
++        else -> "You have Melune $current."
+     }
+     SettingRow(
+         "Updates",
+@@ -142,7 +142,7 @@ internal fun UpdateAndUsageRows() {
+     if (f != null) UpdateSteps(f)
+     ToggleRow(
+         "Check automatically",
+-        "When NepTune starts, at most every 6 hours. Nothing is downloaded until you ask.",
++        "When Melune starts, at most every 6 hours. Nothing is downloaded until you ask.",
+         enabled, Updates::setEnabled,
+     )
+     ToggleRow(
+@@ -183,8 +183,8 @@ private fun UpdateSteps(found: Updates.Found) {
+         is UpdateInstaller.Step.Ready -> {
+             NoteRow(
+                 when (now.kind) {
+-                    UpdateFiles.Kind.WINDOWS_SETUP -> "Downloaded and checked. NepTune closes while the installer runs."
+-                    UpdateFiles.Kind.APPIMAGE -> "Downloaded and checked. NepTune restarts on the new version."
++                    UpdateFiles.Kind.WINDOWS_SETUP -> "Downloaded and checked. Melune closes while the installer runs."
++                    UpdateFiles.Kind.APPIMAGE -> "Downloaded and checked. Melune restarts on the new version."
+                     UpdateFiles.Kind.MAC_DMG -> "Downloaded and checked. The disk image opens for you to drag the app into Applications."
+                     UpdateFiles.Kind.DEB, UpdateFiles.Kind.RPM -> "Downloaded and checked. It opens in your system's software installer."
+                 },
+diff --git a/desktop/src/shim/kotlin/shim/Together.kt b/desktop/src/shim/kotlin/shim/Together.kt
+index 818399b..06b7b1d 100644
+--- a/desktop/src/shim/kotlin/shim/Together.kt
++++ b/desktop/src/shim/kotlin/shim/Together.kt
+@@ -73,8 +73,12 @@ object Together {
+         val askToJoin: Boolean = true,
+         /** Member ids of the people talking right now (others; this phone's own talk is [Together.speaking]). */
+         val talking: List<String> = emptyList(),
++        val inviteExpiresAt: Long = 0L,
++        val inviteSingleUse: Boolean = false,
++        val inviteConsumed: Boolean = false,
++        val spacePoses: Map<String, SeenSpacePose> = emptyMap(),
+     ) {
+-        val following get() = !hosting && phase == Phase.Live
++        val following get() = !hosting && (phase == Phase.Live || phase == Phase.LostHost)
+     }
+ 
+     /** A playback control pressed on a guest's phone. */
+@@ -154,7 +158,7 @@ object Together {
+             put("#t", JsonArray(listOf(JsonPrimitive(code.tag))))
+             put("since", JsonPrimitive(System.currentTimeMillis() / 1000 - 10))
+         }
+-        session = RoomSession(code, clean, hosting, p, RelayPool(RELAYS, filter), _room, ::notice, main, askToJoin).also { it.start() }
++        session = RoomSession(code, clean, hosting, p, RelayPool(RELAYS, filter, jam = true), _room, ::notice, main, askToJoin).also { it.start() }
+     }
+ 
+     fun leave() {
+diff --git a/desktop/src/test/kotlin/com/opentune/desktop/LinkSpeedTest.kt b/desktop/src/test/kotlin/com/opentune/desktop/LinkSpeedTest.kt
+new file mode 100644
+index 0000000..fdcaaf2
+--- /dev/null
++++ b/desktop/src/test/kotlin/com/opentune/desktop/LinkSpeedTest.kt
+@@ -0,0 +1,20 @@
++package com.opentune.desktop
++import org.junit.Test
++class LinkSpeedTest {
++    @Test fun startsLightAndFallsBackOnSlowRead() {
++        val link = LinkSpeed()
++        check(link.light(0))
++        link.report(131072, 800, 800)
++        check(link.light(800))
++        link.report(131072, 800, 1600)
++        check(!link.light(1600))
++        check(link.light(121601))
++        link.report(131072, 5000, 126601)
++        check(link.light(126601))
++    }
++    @Test fun cannotAppendWrongRange() {
++        check(Relay.validRange("bytes 400-999/1000",400,999,1000))
++        check(!Relay.validRange("bytes 0-999/1000",400,999,1000))
++        check(!Relay.validRange(null,400,999,1000))
++    }
++}

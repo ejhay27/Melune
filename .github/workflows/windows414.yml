@@ -1,0 +1,50 @@
+name: Melune Windows preview
+on:
+  push:
+    branches: [preview/melune-4.1.4]
+    paths: ['updates/4.1.4.patch', '.github/workflows/windows414.yml']
+permissions:
+  contents: read
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash updates/prepare.sh 4.1.4 "$RUNNER_TEMP/source"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-414
+          path: ${{ runner.temp }}/source/Melune.zip
+          retention-days: 1
+  desktop:
+    needs: prepare
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: source-414
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Package and check Windows player
+        shell: pwsh
+        run: |
+          tar -xf Melune.zip
+          cd Melune-main
+          gcc --version
+          .\gradlew.bat :desktop:createDistributable :desktop:test --tests '*LinkSpeedTest' -PrequireTdlib=false --no-daemon
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cd desktop/build/compose/binaries/main/app
+          $process = Start-Process -FilePath "$PWD/Melune/Melune.exe" -ArgumentList '--self-check' -PassThru -Wait
+          if ($process.ExitCode -ne 0) { throw "Player self-check failed" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Melune-v4.1.4-windows-x64
+          path: Melune-main/desktop/build/compose/binaries/main/app/
+          if-no-files-found: error
+          retention-days: 14
