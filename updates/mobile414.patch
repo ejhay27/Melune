@@ -289,6 +289,21 @@ index 15c2fb4..acb2029 100644
      @Synchronized fun active(nowMs: Long, manual: Boolean, automatic: Boolean): Boolean {
          if (manual) return true
          if (!automatic) return false
+diff --git a/core/src/main/java/com/opentune/playback/AudioCache.kt b/core/src/main/java/com/opentune/playback/AudioCache.kt
+index ad477dd..9b87993 100644
+--- a/core/src/main/java/com/opentune/playback/AudioCache.kt
++++ b/core/src/main/java/com/opentune/playback/AudioCache.kt
+@@ -47,6 +47,10 @@ object AudioCache {
+         length > 0 && cache.isCached(key, 0, length)
+     }.getOrDefault(false)
+ 
++    /** Keep the exact low-bandwidth representation across app restarts and expired URLs. */
++    internal fun wholeRecoveryKey(cache: Cache, videoId: String): String? =
++        cache.keys.firstOrNull { it.startsWith("$videoId:recovery:") && holdsWhole(cache, it) }
++
+     /** Drops [videoId]'s kept audio, every copy of it; it's fetched again the next time it plays. */
+     fun remove(context: Context, videoId: String) {
+         val c = get(context)
 diff --git a/core/src/main/java/com/opentune/playback/ChunkedDataSource.kt b/core/src/main/java/com/opentune/playback/ChunkedDataSource.kt
 index 5577a27..b1910c2 100644
 --- a/core/src/main/java/com/opentune/playback/ChunkedDataSource.kt
@@ -325,10 +340,31 @@ index da76088..e999838 100644
  }
  
 diff --git a/core/src/main/java/com/opentune/playback/PlaybackService.kt b/core/src/main/java/com/opentune/playback/PlaybackService.kt
-index 8be06bd..1c1fd1a 100644
+index 8be06bd..8953aa6 100644
 --- a/core/src/main/java/com/opentune/playback/PlaybackService.kt
 +++ b/core/src/main/java/com/opentune/playback/PlaybackService.kt
-@@ -533,7 +533,7 @@ class PlaybackService : MediaLibraryService() {
+@@ -436,10 +436,16 @@ class PlaybackService : MediaLibraryService() {
+                 val selection = StartupSelection(mediaItem.toSong(), uri,
+                     losslessNow = { nowPlayingId.let { it == null || it == id } || id in losslessAhead },
+                     startupOverride = {
+-                        if (!AppSettings.savingAudio && AppSettings.configuredAudioQuality != com.opentune.data.settings.AudioQuality.LOW) null
+-                        else Downloads.playableFile(id)?.let(Uri::fromFile) ?: if (
+-                            cacheKeyOf(uri)?.let { key -> cached.cache?.let { AudioCache.holdsWhole(it, key) } } == true
+-                        ) uri else recoveryAudioUri(id)
++                        val cache = cached.cache
++                        val light = AppSettings.savingAudio || !AppSettings.isOnline() ||
++                            AppSettings.configuredAudioQuality == com.opentune.data.settings.AudioQuality.LOW
++                        Downloads.fileFor(id)?.let(Uri::fromFile) ?: when {
++                            !light -> null
++                            cache != null && cacheKeyOf(uri)?.let { AudioCache.holdsWhole(cache, it) } == true -> uri
++                            else -> cache?.let { AudioCache.wholeRecoveryKey(it, id) }?.let { key ->
++                                recoveryAudioUri(id).buildUpon().appendQueryParameter("complete", key).build()
++                            } ?: recoveryAudioUri(id)
++                        }
+                     },
+                 )
+                 // Select the rendition before routing to its own cache; a cached normal-quality
+@@ -533,7 +539,7 @@ class PlaybackService : MediaLibraryService() {
          // Give a network stream a little headroom before rendering. Starting at
          // half a second made a small gap immediately audible; local files need no extra wait.
          val loadControl = DefaultLoadControl.Builder()
@@ -337,7 +373,7 @@ index 8be06bd..1c1fd1a 100644
              .setBufferDurationsMsForLocalPlayback(5_000, FAR_BUFFER_MS, 250, 500)
              // The byte ceiling decides, not the time one: a whole song at CD
              // quality, a couple of minutes at 24-bit/96 kHz, so a fetched track is
-@@ -2238,6 +2238,7 @@ class PlaybackService : MediaLibraryService() {
+@@ -2238,6 +2244,7 @@ class PlaybackService : MediaLibraryService() {
      ) {
          upgradeJob?.cancel()
          NerdStats.onUpgrade(null)
@@ -345,7 +381,7 @@ index 8be06bd..1c1fd1a 100644
          if (!force && !AppSettings.playback.value.qualityUpgrade && !ExternalStreams.allowed()) return
          val player = mediaSession?.player as? ExoPlayer ?: return
          val item = player.currentMediaItem ?: return
-@@ -2376,6 +2377,7 @@ class PlaybackService : MediaLibraryService() {
+@@ -2376,6 +2383,7 @@ class PlaybackService : MediaLibraryService() {
              }
              if (externalStreamKeyOf(selectedUri(playing)) != null) { tell("Already playing the best quality there is for this song"); return@launch }
              if (isUpgradedUri(playing)) { tell("Already playing the best quality there is for this song"); return@launch }
@@ -353,7 +389,7 @@ index 8be06bd..1c1fd1a 100644
              if (!force && !AppSettings.playback.value.qualityUpgrade) return@launch
              val found = withContext(Dispatchers.IO) { runCatching { StreamResolver.findUpgrade(id, force) }.getOrDefault(false) }
              if (player.currentMediaItem?.mediaId != id) return@launch
-@@ -3907,14 +3909,20 @@ class PlaybackService : MediaLibraryService() {
+@@ -3907,14 +3915,20 @@ class PlaybackService : MediaLibraryService() {
          val selected = selectedUri(raw)
          val better = isUpgradedUri(selected) || externalStreamKeyOf(selected) != null
          if (!better && !canStepDown(item, selected)) return
@@ -376,7 +412,7 @@ index 8be06bd..1c1fd1a 100644
              while (stalled() && !AppSettings.isOnline()) delay(PlaybackNetworkBackoff.OFFLINE_POLL_MS)
              if (!stalled()) return@launch
              val lower = lowerAudioFor(item, selected)
-@@ -4119,14 +4127,28 @@ class PlaybackService : MediaLibraryService() {
+@@ -4119,14 +4133,28 @@ class PlaybackService : MediaLibraryService() {
          val permanent = generateSequence<Throwable>(error) { it.cause }
              .any { it is StreamResolver.PermanentlyUnplayableException }
          val offlineInput = error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED && !AppSettings.isOnline()
@@ -407,7 +443,7 @@ index 8be06bd..1c1fd1a 100644
                  while (waiting() && !AppSettings.isOnline()) delay(PlaybackNetworkBackoff.OFFLINE_POLL_MS)
                  if (!waiting()) return@launch
                  val lower = if (retry.tryLighterAudio && uri != null) lowerAudioFor(item, uri) else null
-@@ -4135,6 +4157,13 @@ class PlaybackService : MediaLibraryService() {
+@@ -4135,6 +4163,13 @@ class PlaybackService : MediaLibraryService() {
              }
              return
          }
@@ -421,7 +457,7 @@ index 8be06bd..1c1fd1a 100644
          val chosenHeight = raw?.let(::videoHeightOf) ?: 0
          if (raw != null && chosenHeight > 0 && (isVideoUri(raw) || isVideoOnlyUri(raw))) {
              // A size the listener chose wouldn't play (this phone couldn't decode it after all,
-@@ -4362,7 +4391,7 @@ class PlaybackService : MediaLibraryService() {
+@@ -4362,7 +4397,7 @@ class PlaybackService : MediaLibraryService() {
          const val SWAP_DIP_MS = 120L
          const val SWAP_RISE_MS = 260L
          /** Stuck buffering this long mid-song, a better stream gives way to the regular one. */
@@ -431,10 +467,10 @@ index 8be06bd..1c1fd1a 100644
          /** Stuck buffering this long mid-song, a music video's picture steps down a rung. */
          const val VIDEO_STALL_MS = 6_000L
 diff --git a/core/src/main/java/com/opentune/playback/SongSources.kt b/core/src/main/java/com/opentune/playback/SongSources.kt
-index a9a49a1..ad9ca96 100644
+index a9a49a1..5922878 100644
 --- a/core/src/main/java/com/opentune/playback/SongSources.kt
 +++ b/core/src/main/java/com/opentune/playback/SongSources.kt
-@@ -61,7 +61,11 @@ internal class SongSources(context: Context) {
+@@ -61,13 +61,24 @@ internal class SongSources(context: Context) {
      // Keeping a source's opaque key also avoids putting signed stream URLs in the cache index.
      val recovery = ResolvingDataSource.Factory(
          CacheDataSource.Factory().setCache(AudioCache.get(context))
@@ -447,6 +483,59 @@ index a9a49a1..ad9ca96 100644
              .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR),
      ) { spec ->
          val id = requireNotNull(videoIdOf(spec.uri))
+-        val source = runBlocking { StreamResolver.resolveRecoveryAudio(id) }
+-        spec.withUri(source.url.toUri()).withAdditionalHeaders(StreamResolver.mediaHeadersFor(source.url))
+-            .buildUpon().setKey(source.cacheKey).build()
++        val complete = spec.uri.getQueryParameter("complete")?.takeIf { it.startsWith("$id:recovery:") }
++        if (complete != null) {
++            // The pinned key is read from cache. Never splice bytes from another rendition.
++            if (!AudioCache.holdsWhole(AudioCache.get(context), complete)) throw IOException("Cached song evicted")
++            spec.buildUpon().setKey(complete).build()
++        } else {
++            val source = runBlocking { StreamResolver.resolveRecoveryAudio(id) }
++            spec.withUri(source.url.toUri()).withAdditionalHeaders(StreamResolver.mediaHeadersFor(source.url))
++                .buildUpon().setKey(source.cacheKey).build()
++        }
+     }
+ 
+     // Files, content:// and direct http (a song on your own server, a station, an audiobook,
+diff --git a/core/src/test/java/com/opentune/playback/KeptWholeTest.kt b/core/src/test/java/com/opentune/playback/KeptWholeTest.kt
+index 5e3e001..f8336bf 100644
+--- a/core/src/test/java/com/opentune/playback/KeptWholeTest.kt
++++ b/core/src/test/java/com/opentune/playback/KeptWholeTest.kt
+@@ -47,14 +47,30 @@ class KeptWholeTest {
+     }
+ 
+     /** Reads [length] bytes (all when null) of a 4000-byte song through the cache, as the player does. */
+-    private fun play(length: Long?) {
++    private fun play(length: Long?, target: String = key) {
+         val song = ByteArray(4_000) { it.toByte() }
+         val source = CacheDataSource(cache, ByteArrayDataSource(song))
+-        val spec = DataSpec.Builder().setUri(Uri.parse("opentune://track/$id")).setKey(key)
++        val spec = DataSpec.Builder().setUri(Uri.parse("opentune://track/$id")).setKey(target)
+             .apply { if (length != null) setLength(length) }.build()
+         CacheWriter(source, spec, null, null).cache()
+     }
+ 
++    @Test fun replayOfCompleteLightStreamWorksWithoutFetchingAnotherAddress() {
++        val copy = "$id:recovery:test"
++        play(1_000, "$id:recovery:partial")
++        play(null, "${id}x:recovery:other")
++        check(AudioCache.wholeRecoveryKey(cache, id) == null)
++        play(null, copy)
++        check(AudioCache.wholeRecoveryKey(cache, id) == copy)
++        val offline = CacheDataSource.Factory().setCache(cache).createDataSource()
++        val bytes = ByteArray(100)
++        try {
++            offline.open(DataSpec.Builder().setUri(recoveryAudioUri(id)).setKey(copy).setPosition(500).build())
++            check(offline.read(bytes, 0, 100) == 100)
++            check(bytes.contentEquals(ByteArray(100) { (it + 500).toByte() }))
++        } finally { offline.close() }
++    }
++
+     @Test fun aSongPlayedToTheEndIsKeptWhole() {
+         play(null)
+         assertTrue(AudioCache.holdsWhole(cache, key))
 diff --git a/core/src/test/java/com/opentune/playback/PlaybackNetworkBackoffTest.kt b/core/src/test/java/com/opentune/playback/PlaybackNetworkBackoffTest.kt
 index d74f425..7a91e46 100644
 --- a/core/src/test/java/com/opentune/playback/PlaybackNetworkBackoffTest.kt

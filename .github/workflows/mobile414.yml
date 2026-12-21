@@ -28,7 +28,7 @@ jobs:
           CI: 'false'
         run: |
           cd "$RUNNER_TEMP/preview/Melune-main"
-          bash gradlew :app:assembleRelease :core:testReleaseUnitTest --tests 'com.opentune.playback.StreamRecoveryTest' --tests 'com.opentune.playback.PlaybackNetworkBackoffTest' --tests 'com.opentune.playback.ChunkedDataSourceTest' --tests 'com.opentune.playback.NetworkFailureTest' --tests 'com.opentune.playback.StartupSelectionTest' --tests 'com.opentune.playback.StartupChoiceWaitTest' -PuniversalOnly=true -PrequireTdlib=false --no-daemon
+          bash gradlew :app:assembleRelease :core:testReleaseUnitTest --tests 'com.opentune.playback.StreamRecoveryTest' --tests 'com.opentune.playback.PlaybackNetworkBackoffTest' --tests 'com.opentune.playback.KeptWholeTest' --tests 'com.opentune.playback.ChunkedDataSourceTest' --tests 'com.opentune.playback.NetworkFailureTest' --tests 'com.opentune.playback.StartupSelectionTest' --tests 'com.opentune.playback.StartupChoiceWaitTest' -PuniversalOnly=true -PrequireTdlib=false --no-daemon
           cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/Melune-4.1.4-preview.apk"
       - uses: actions/upload-artifact@v4
         with:
