@@ -14,18 +14,19 @@ index 3f884a1..32a191b 100644
          // goes out before the app's own notes for it are written.
          val changelog = rootProject.file("fastlane/metadata/android/en-US/changelogs/$versionCode.txt")
 diff --git a/desktop/build.gradle.kts b/desktop/build.gradle.kts
-index b0f21e0..df1a228 100644
+index b0f21e0..1221f7f 100644
 --- a/desktop/build.gradle.kts
 +++ b/desktop/build.gradle.kts
-@@ -37,6 +37,7 @@ val sharedFromCore = listOf(
+@@ -37,6 +37,8 @@ val sharedFromCore = listOf(
      "com/opentune/data/TrackIds.kt",
      "com/opentune/data/UnmeteredNetwork.kt",
      "com/opentune/data/settings/AppSettings.kt",
 +    "com/opentune/data/settings/StreamRecovery.kt",
++    "com/opentune/data/reco/HomeTaste.kt",
      // Output kinds, for the setting that keeps FLAC off a phone's speaker (never true on a desktop).
      "com/opentune/playback/AudioOutputs.kt",
      "com/opentune/data/history/ListeningHistoryTarget.kt",
-@@ -385,11 +386,11 @@ compose.desktop {
+@@ -385,11 +387,11 @@ compose.desktop {
              // The name people see: Start menu, Applications, the Linux menu. Called NepTune Classic so it
              // doesn't clash with the Electron app (web/desktop), which is plain NepTune. The ids below stay
              // OpenTune's, so installs over an OpenTune one upgrade it and keep its settings.
@@ -41,7 +42,7 @@ index b0f21e0..df1a228 100644
              // What jlink's scan suggests, plus scripting for Rhino, java.sql for the library, EC ciphers for HTTPS,
              // and jdk.security.auth, which D-Bus's sign-in (MPRIS on Linux) reads the user's id with.
              modules("java.instrument", "java.management", "java.net.http", "java.scripting", "java.sql", "jdk.crypto.ec", "jdk.dynalink", "jdk.httpserver", "jdk.jfr", "jdk.security.auth", "jdk.unsupported")
-@@ -413,7 +414,7 @@ compose.desktop {
+@@ -413,7 +415,7 @@ compose.desktop {
              }
              windows {
                  iconFile.set(project.file("packaging/icons/AppIcon.ico"))
@@ -63,6 +64,28 @@ index 9e4b4ed..5507195 100644
  
      /** A verified FLAC file for a song: who has it and what it measured. */
      data class Flac(val url: String, val provider: String, val bits: Int, val rate: Int, val durationSec: Double, val headers: Map<String, String> = emptyMap())
+diff --git a/desktop/src/main/kotlin/com/opentune/desktop/AudioBus.kt b/desktop/src/main/kotlin/com/opentune/desktop/AudioBus.kt
+index 72fcdab..0daa931 100644
+--- a/desktop/src/main/kotlin/com/opentune/desktop/AudioBus.kt
++++ b/desktop/src/main/kotlin/com/opentune/desktop/AudioBus.kt
+@@ -312,7 +312,7 @@ internal object AudioBus {
+ 
+ /**
+  * One song on the [AudioBus]: its decoder writes stereo floats at the bus's rate in, the
+- * mixer takes them out. Holds about two seconds, so a decoder runs that far ahead and a
++ * mixer takes them out. Holds about twelve seconds, so a decoder runs that far ahead and a
+  * queued song is ready the moment the one before it ends.
+  */
+ internal class Voice(val rate: Int, @Volatile var state: State) {
+@@ -322,7 +322,7 @@ internal class Voice(val rate: Int, @Volatile var state: State) {
+     data class Ramp(val startFrame: Long, val length: Int, val out: Boolean)
+ 
+     private val lock = Object()
+-    private val ring = FloatArray(rate * 2 * AudioBus.CHANNELS)
++    private val ring = FloatArray(rate * 12 * AudioBus.CHANNELS)
+     private var readAt = 0L
+     private var writeAt = 0L
+     @Volatile private var ended = false
 diff --git a/desktop/src/main/kotlin/com/opentune/desktop/DesktopServices.kt b/desktop/src/main/kotlin/com/opentune/desktop/DesktopServices.kt
 index 59cf4b7..136b77a 100644
 --- a/desktop/src/main/kotlin/com/opentune/desktop/DesktopServices.kt
@@ -369,7 +392,7 @@ index 38beb21..934d77e 100644
          if (known == null || known.rank <= upgrade.rank) upgrades[song.videoId] = upgrade
          if (synchronized(gate) { gen == generation } && upgrade.rank > rankNow()) start(song, gen, upgrade, takeover = true)
 diff --git a/desktop/src/main/kotlin/com/opentune/desktop/Relay.kt b/desktop/src/main/kotlin/com/opentune/desktop/Relay.kt
-index 145a4aa..336a5dc 100644
+index 145a4aa..165cc33 100644
 --- a/desktop/src/main/kotlin/com/opentune/desktop/Relay.kt
 +++ b/desktop/src/main/kotlin/com/opentune/desktop/Relay.kt
 @@ -16,8 +16,12 @@ import okhttp3.Request
@@ -395,10 +418,15 @@ index 145a4aa..336a5dc 100644
          val videoId = name.removeSuffix(".${kind.extension}").takeIf { it.matches(VIDEO_ID) }
              ?: return exchange.sendResponseHeaders(404, -1)
          var stream = runCatching { runBlocking { Streams.resolve(videoId, kind = kind) } }.getOrElse {
-@@ -62,22 +66,45 @@ object Relay {
+@@ -61,23 +65,50 @@ object Relay {
+         if (partial) exchange.responseHeaders.add("Content-Range", "bytes $from-$to/$size")
          exchange.sendResponseHeaders(if (partial) 206 else 200, to - from + 1)
          if (exchange.requestMethod == "HEAD") return
-         val out = exchange.responseBody
+-        val out = exchange.responseBody
++        transfer(stream.url, videoId, from, to, size, exchange.responseBody)
++    }
++
++    internal fun transfer(url: String, videoId: String, from: Long, to: Long, size: Long, out: java.io.OutputStream) {
 +        // Keep the representation fixed for every seek on this engine.
 +        // A retry starts after the last successful write, even after a short body.
 +        val buffer = ByteArray(8192)
@@ -413,11 +441,12 @@ index 145a4aa..336a5dc 100644
 -                if (!r.isSuccessful) {
 -                    Streams.forget(videoId)
 -                    return
-+            val piece = Request.Builder().url(stream.url).header("Range", "bytes=$at-$end")
++            val piece = Request.Builder().url(url).header("Range", "bytes=$at-$end")
 +                .header("Accept-Encoding", "identity").build()
 +            try {
 +                audio.newCall(piece).execute().use { r ->
 +                    if (r.code == 403 || r.code == 410) { Streams.forget(videoId); return }
++                    if (r.code in listOf(408, 500, 502, 503, 504)) throw java.io.IOException("Temporary audio error")
 +                    if (r.code != 206 || !validRange(r.header("Content-Range"), at, end, size)) return
 +                    val input = r.body!!.byteStream()
 +                    while (at <= end) {
@@ -759,6 +788,22 @@ index 0431034..8529600 100644
                      UpdateFiles.Kind.MAC_DMG -> "Downloaded and checked. The disk image opens for you to drag the app into Applications."
                      UpdateFiles.Kind.DEB, UpdateFiles.Kind.RPM -> "Downloaded and checked. It opens in your system's software installer."
                  },
+diff --git a/desktop/src/shim/kotlin/shim/ArtistGenres.kt b/desktop/src/shim/kotlin/shim/ArtistGenres.kt
+new file mode 100644
+index 0000000..05d9269
+--- /dev/null
++++ b/desktop/src/shim/kotlin/shim/ArtistGenres.kt
+@@ -0,0 +1,10 @@
++package com.opentune.data.metadata
++import java.text.Normalizer
++import java.util.Locale
++
++/** Name normalization needed by the shared HomeTaste settings on desktop. */
++object ArtistGenres {
++    fun key(artist: String): String =
++        Normalizer.normalize(artist, Normalizer.Form.NFKD).lowercase(Locale.ROOT)
++            .replace(Regex("\\p{M}+"), "").replace(Regex("[^\\p{L}\\p{N}]"), "")
++}
 diff --git a/desktop/src/shim/kotlin/shim/Together.kt b/desktop/src/shim/kotlin/shim/Together.kt
 index 818399b..06b7b1d 100644
 --- a/desktop/src/shim/kotlin/shim/Together.kt
@@ -788,10 +833,10 @@ index 818399b..06b7b1d 100644
      fun leave() {
 diff --git a/desktop/src/test/kotlin/com/opentune/desktop/LinkSpeedTest.kt b/desktop/src/test/kotlin/com/opentune/desktop/LinkSpeedTest.kt
 new file mode 100644
-index 0000000..fdcaaf2
+index 0000000..9bc432c
 --- /dev/null
 +++ b/desktop/src/test/kotlin/com/opentune/desktop/LinkSpeedTest.kt
-@@ -0,0 +1,20 @@
+@@ -0,0 +1,43 @@
 +package com.opentune.desktop
 +import org.junit.Test
 +class LinkSpeedTest {
@@ -810,5 +855,28 @@ index 0000000..fdcaaf2
 +        check(Relay.validRange("bytes 400-999/1000",400,999,1000))
 +        check(!Relay.validRange("bytes 0-999/1000",400,999,1000))
 +        check(!Relay.validRange(null,400,999,1000))
++    }
++    @Test fun droppedResponseContinuesAtFirstMissingByte() {
++        val data = ByteArray(200000) { (it % 251).toByte() }
++        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
++        val starts = java.util.concurrent.CopyOnWriteArrayList<Int>()
++        server.createContext("/song") { exchange ->
++            val (first, last) = exchange.requestHeaders.getFirst("Range").removePrefix("bytes=").split("-").map { it.toInt() }
++            starts.add(first)
++            val length = last - first + 1
++            exchange.responseHeaders.add("Content-Range", "bytes $first-$last/${data.size}")
++            // Chunked encoding lets the first response end early.
++            exchange.sendResponseHeaders(206, 0)
++            exchange.responseBody.use { it.write(data, first, if (starts.size == 1) 30000 else length) }
++        }
++        server.start()
++        try {
++            val out = java.io.ByteArrayOutputStream()
++            Relay.transfer("http://127.0.0.1:${server.address.port}/song", "test", 0, data.lastIndex.toLong(), data.size.toLong(), out)
++            check(starts.take(2) == listOf(0, 30000))
++            check(out.toByteArray().contentEquals(data))
++        } finally {
++            server.stop(0)
++        }
 +    }
 +}
