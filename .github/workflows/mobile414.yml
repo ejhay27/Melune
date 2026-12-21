@@ -1,0 +1,38 @@
+name: Melune Android preview
+on:
+  push:
+    branches: [preview/melune-4.1.4]
+    paths: ['updates/mobile414.patch', '.github/workflows/mobile414.yml']
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash updates/prepare.sh 4.1.4 "$RUNNER_TEMP/preview"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools build-tools;36.0.0 ndk;27.2.12479018 cmake;3.22.1
+      - run: sdkmanager 'platforms;android-37.0' || sdkmanager 'platforms;android-37'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build and test playback
+        env:
+          CI: 'false'
+        run: |
+          cd "$RUNNER_TEMP/preview/Melune-main"
+          bash gradlew :app:assembleRelease :core:testReleaseUnitTest --tests 'com.opentune.playback.StreamRecoveryTest' --tests 'com.opentune.playback.PlaybackNetworkBackoffTest' --tests 'com.opentune.playback.ChunkedDataSourceTest' --tests 'com.opentune.playback.NetworkFailureTest' --tests 'com.opentune.playback.StartupSelectionTest' --tests 'com.opentune.playback.StartupChoiceWaitTest' -PuniversalOnly=true -PrequireTdlib=false --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/Melune-4.1.4-preview.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Melune-4.1.4-preview-test-only
+          path: Melune-4.1.4-preview.apk
+          retention-days: 7
+

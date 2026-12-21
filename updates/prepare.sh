@@ -15,6 +15,7 @@ cd Melune-main
 git init -q
 for stage in 2.5.2 2.6.0 2.7.0 3.0.0 3.0.1 3.1.0 4.0.0 4.1.0 4.1.1 4.1.2 4.1.3 4.1.4; do
     git apply --whitespace=error "$root/updates/$stage.patch"
+    if [[ "$stage" == 4.1.4 ]]; then git apply --whitespace=error "$root/updates/mobile414.patch"; fi
     grep -Fq "versionName = \"$stage\"" app/build.gradle.kts
     [[ "$stage" != "$version" ]] || break
 done
