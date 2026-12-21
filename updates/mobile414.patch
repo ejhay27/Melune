@@ -140,7 +140,7 @@ index ef32530..a703ac2 100644
              "Downloads" to listOf(
                  "Downloaded songs", "Download quality", "Download on Wi-Fi only", "Stream downloaded songs",
 diff --git a/app/src/main/java/com/opentune/ui/settings/SettingsScreen.kt b/app/src/main/java/com/opentune/ui/settings/SettingsScreen.kt
-index c6a0457..f94114e 100644
+index c6a0457..7f8de64 100644
 --- a/app/src/main/java/com/opentune/ui/settings/SettingsScreen.kt
 +++ b/app/src/main/java/com/opentune/ui/settings/SettingsScreen.kt
 @@ -328,11 +328,6 @@ fun SettingsScreen(
@@ -169,7 +169,7 @@ index c6a0457..f94114e 100644
      val byTitle = sections.filterNot { it.title in hiddenSections }.flatMap { s -> s.entries.filterNot { it.title in hiddenEntries || it.title.contains("Spotify", true) }.map { it to s.title } }.associateBy { it.first.title }
      val used = mutableSetOf<String>()
      val out = mutableListOf<Placed>()
-@@ -1067,16 +1067,8 @@ private fun settingsSections(
+@@ -1067,17 +1067,9 @@ private fun settingsSections(
          Section(
              "Audio quality",
              listOfNotNull(
@@ -183,11 +183,13 @@ index c6a0457..f94114e 100644
 -                    ToggleRow("Automatic recovery", pb.autoRecovery, { v -> AppSettings.updatePlayback { it.copy(autoRecovery = v) } },
 -                        summary = "After a streaming stall, prefer low quality for new streams for 10 minutes.",
 -                        icon = ImageVector.vectorResource(AppIcons.Wifi))
+-                },
 +                if (pb.slowConnection) Entry("Slow connection", "automatic audio") {
 +                    NavRow("Use automatic audio", { AppSettings.updatePlayback { it.copy(slowConnection = false) } }, summary = "Your earlier low data setting is on.", icon = ImageVector.vectorResource(AppIcons.NetworkCell))
-                 },
++                } else null,
                  Entry("On Wi-Fi", "stream quality bitrate") {
                      NavRow("On Wi-Fi", { qualityDialog = true }, summary = if (!metered) "In use now" else null, icon = ImageVector.vectorResource(AppIcons.Wifi), value = pb.wifiQuality.label)
+                 },
 @@ -1106,7 +1098,7 @@ private fun settingsSections(
                  },
                  // On the main Settings page; here only so searching finds it.
